@@ -49,6 +49,12 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 #save,#create,#use{width:100%;margin-bottom:8px}
 .folder{width:100%;display:flex;justify-content:space-between;margin:8px 0;background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:16px}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
+#live video{width:100%;max-height:60vh;background:#000;border-radius:12px;border:5px solid transparent;object-fit:contain}
+#live video.ok{border-color:#2c4}
+#livemsg{text-align:center;font-weight:700;min-height:1.4em}
+#camera{width:100%;padding:10px;margin-bottom:8px;border-radius:12px;font-size:1rem}
+#livestart{width:100%}
+#live button{margin-right:6px}
 </style>
 </head>
 <body>
@@ -73,6 +79,14 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
   <p id="wheremsg" role="alert"></p></div>
 <div id="scan" hidden>
 <p>Salvo in: <b id="destname"></b> <button id="change">Cambia</button></p>
+<div class="panel"><h2>Scansione live</h2>
+  <button id="livestart" disabled>Apri la fotocamera</button></div>
+<section id="live" class="panel" hidden>
+  <select id="camera" aria-label="Fotocamera"></select>
+  <video id="cam" muted playsinline autoplay></video>
+  <p id="livemsg" role="status"></p>
+  <button id="undo" disabled>Annulla ultima</button> <button id="livestop">Fine</button>
+</section>
 <div class="panel"><h2>Video</h2>
 <select id="mode" aria-label="Tipo di video">
   <option value="1">Una carta alla volta</option>
@@ -317,7 +331,7 @@ function askManual(title, found) {
 }
 
 function lock(on) {
-  $('file').disabled = $('photos').disabled = on;
+  $('file').disabled = $('photos').disabled = $('livestart').disabled = on;
   $('bar').hidden = !on;
 }
 
@@ -608,6 +622,147 @@ function pic(card) {
   return c;
 }
 
+// ---- scansione dal vivo con la fotocamera ----
+let live = null, audio = null;
+
+function beep() {
+  try {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + 0.12);
+  } catch (e) {}
+}
+
+async function openCamera(deviceId) {
+  const video = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } };
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...video, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  $('cam').srcObject = stream;
+  await $('cam').play();
+  return stream;
+}
+
+function closeStream() {
+  const stream = $('cam').srcObject;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  $('cam').srcObject = null;
+}
+
+async function listCameras() {
+  const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  const current = $('cam').srcObject.getVideoTracks()[0].getSettings().deviceId;
+  $('camera').innerHTML = '';
+  list.forEach((d, i) => $('camera').append(el('option', { value: d.deviceId, textContent: d.label || `Fotocamera ${i + 1}`, selected: d.deviceId === current })));
+  $('camera').hidden = list.length < 2;
+}
+
+function stopControls(on) {
+  $('file').disabled = $('photos').disabled = $('livestart').disabled = $('save').disabled = $('reset').disabled = on;
+}
+
+$('livestart').onclick = async () => {
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+  stopControls(true); $('live').hidden = false; $('livemsg').textContent = 'Apro la fotocamera…';
+  try { await openCamera(); await listCameras(); }
+  catch (e) {
+    closeStream(); $('live').hidden = true; stopControls(false);
+    $('status').textContent = 'Fotocamera non disponibile: controlla i permessi.';
+    return;
+  }
+  live = { doubts: [], last: null, stop: false };
+  $('undo').disabled = true; $('photoviews').innerHTML = '';
+  $('live').scrollIntoView();
+  live.done = liveLoop(live);
+};
+
+$('camera').onchange = async () => {
+  closeStream();
+  try { await openCamera($('camera').value); } catch (e) { $('livemsg').textContent = 'Non riesco ad aprire questa fotocamera.'; }
+};
+
+async function liveLoop(session) {
+  let run = null, goneSince = 0, message = 'Mostra una carta';
+  const say = t => { $('livemsg').textContent = message = t; };
+  say(message);
+  const close = () => {
+    if (run && !run.counted && run.frames >= 3 && run.doubt && session.doubts.length < 30) {
+      session.doubts.push(run.doubt); beep();
+      say(`Carta dubbia: la controlli alla fine (${session.doubts.length}). Passa alla prossima.`);
+    }
+    run = null;
+  };
+  while (!session.stop) {
+    await new Promise(r => setTimeout(r, 120));
+    const v = $('cam');
+    if (v.readyState < 2 || !v.videoWidth) continue;
+    still.width = v.videoWidth; still.height = v.videoHeight;
+    still.getContext('2d').drawImage(v, 0, 0);
+    const box = findCard();
+    if (!box) {
+      goneSince = goneSince || Date.now();
+      if (Date.now() - goneSince > 600) { close(); $('cam').classList.remove('ok'); }
+      continue;
+    }
+    goneSince = 0;
+    if (!run) run = { frames: 0, hits: 0, id: null, counted: null, other: null, doubt: null };
+    run.frames++;
+    const view = copyStill();
+    let list = rank(box), top = list[0], next = list.find(m => m.card.c !== top.card.c);
+    let sure = top.score >= SURE && (!next || top.score - next.score >= MARGIN);
+    // se l'illustrazione non basta, prova anche a leggere il codice
+    if (!sure && !run.counted && run.frames === 3) {
+      still.getContext('2d').drawImage(view, 0, 0);
+      const found = await identify(box);
+      if (found.sure) { top = { card: found.card, score: found.score }; sure = true; run.hits = 1; run.id = found.card.i; }
+      list = found.list;
+    }
+    if (session.stop) break;
+    if (!run.doubt || top.score > run.doubt.score) run.doubt = { score: top.score, box, list: list.slice(0, 6), image: view };
+    if (!sure) continue;
+    if (run.counted) {
+      // carta cambiata senza pausa: due letture sicure di un codice diverso
+      if (top.card.c === run.counted) { run.other = null; continue; }
+      if (run.other !== top.card.c) { run.other = top.card.c; continue; }
+      run = { frames: 2, hits: 1, id: top.card.i, counted: null, other: null, doubt: null };
+    }
+    run.hits = run.id === top.card.i ? run.hits + 1 : 1;
+    run.id = top.card.i;
+    if (run.hits < 2) continue;
+    run.counted = top.card.c; session.last = top.card.i;
+    addCard(top.card); render(); beep();
+    $('cam').classList.add('ok'); $('undo').disabled = false;
+    say(`${top.card.c} ${top.card.n} ×${cards.get(top.card.i).count}. Togli la carta.`);
+  }
+  close();
+}
+
+$('undo').onclick = () => {
+  const c = live && cards.get(live.last);
+  if (!c) return;
+  if (--c.count <= 0) cards.delete(live.last);
+  live.last = null; $('undo').disabled = true; render();
+  $('livemsg').textContent = `Tolta una copia di ${c.card.c}.`;
+};
+
+// chiude la fotocamera e, se richiesto, fa controllare le carte dubbie
+async function stopLive(review = true) {
+  if (!live) return;
+  const session = live;
+  live = null; session.stop = true;
+  $('live').hidden = true; $('cam').classList.remove('ok');
+  await session.done;
+  closeStream();
+  if (review) {
+    for (const [i, d] of session.doubts.entries()) {
+      still.width = d.image.width; still.height = d.image.height; still.getContext('2d').drawImage(d.image, 0, 0);
+      const card = await askManual(`Carta dubbia ${i + 1} di ${session.doubts.length}.`, d);
+      if (card) addCard(card);
+    }
+    render();
+  }
+  stopControls(false);
+}
+$('livestop').onclick = () => stopLive();
+
 function el(tag, props) { return Object.assign(document.createElement(tag), props); }
 
 function render(note = '') {
@@ -662,7 +817,7 @@ async function loadArchive() {
     }
     db = list.map(c => ({ ...c, v: normalize(Uint8Array.from(atob(c.f), ch => ch.charCodeAt(0))) }));
     $('status').textContent = `Archivio pronto: ${db.length} immagini.`;
-    $('file').disabled = $('photos').disabled = false;
+    $('file').disabled = $('photos').disabled = $('livestart').disabled = false;
   } catch (e) {
     $('status').textContent = 'Archivio non disponibile. Un amministratore deve premere "Aggiorna carte".';
   }
@@ -689,6 +844,7 @@ $('login').onsubmit = async e => {
 };
 
 $('logout').onclick = async () => {
+  stopLive(false);
   if (cards.size && !confirm('Hai carte non salvate. Uscire?')) return;
   await sb.auth.signOut();
   try { await caches.delete('carte'); } catch (e) {}
@@ -747,7 +903,7 @@ function endScan(message = '') {
 }
 
 $('use').onclick = () => { const f = folders.find(f => f.id === $('dest').value); if (f) startScan(f); };
-$('change').onclick = () => { $('where').hidden = false; $('scan').hidden = true; };
+$('change').onclick = () => { stopLive(false); $('where').hidden = false; $('scan').hidden = true; };
 $('create').onclick = async () => {
   const nome = $('newname').value.trim();
   if (!nome) { $('wheremsg').textContent = 'Scrivi il nome della cartella.'; return; }
@@ -772,6 +928,7 @@ $('save').onclick = async () => {
 };
 
 function tab(mine) {
+  if (mine) stopLive(false);
   $('scanview').hidden = mine; $('mineview').hidden = !mine;
   $('tabscan').toggleAttribute('aria-current', !mine); $('tabmine').toggleAttribute('aria-current', mine);
   $((mine ? 'tabmine' : 'tabscan')).setAttribute('aria-current', 'page');
