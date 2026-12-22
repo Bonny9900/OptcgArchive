@@ -115,10 +115,10 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 <video id="video" muted playsinline preload="auto" style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
 
 <section id="album" hidden>
-  <p>Scorri fino a una pagina ben visibile, poi trascina un rettangolo dall'angolo in alto a sinistra della prima carta a quello in basso a destra dell'ultima.</p>
+  <p id="gridhelp"></p>
   <input type="range" id="time" min="0" step="0.1" value="0" style="width:100%">
   <canvas id="grid"></canvas>
-  <button id="go" disabled>Analizza le pagine</button> <button id="cancel">Annulla</button>
+  <button id="go" disabled>Analizza</button> <button id="cancel">Annulla</button>
 </section>
 
 <section id="manual" hidden>
@@ -415,62 +415,60 @@ function copyStill() {
 $('file').onchange = async e => {
   if ($('mode').value !== '1') return albumVideo(e);
   const f = e.target.files[0]; if (!f) return;
-  lock(true); cards = new Map(); $('results').innerHTML = ''; $('photoviews').innerHTML = '';
+  lock(true); $('mode').disabled = true; $('bar').hidden = true; $('photoviews').innerHTML = '';
   const url = URL.createObjectURL(f), doubts = [];
   let skipped = 0;
   try {
     await new Promise((ok, fail) => {
-      video.onloadeddata = ok; video.onerror = () => fail(new Error('video non leggibile'));
+      video.onloadeddata = () => { video.onloadeddata = null; ok(); };
+      video.onerror = () => fail(new Error('video non leggibile'));
       video.src = url; video.load();
       video.play().then(() => video.pause()).catch(() => {}); // serve su iPhone
     });
-    // una "apparizione" va da quando una carta entra a quando esce
-    let run = null, empty = 0;
-    const close = () => {
-      if (run && run.frames >= 2) {
-        const winner = [...run.votes.values()].sort((a, b) => b.n - a.n)[0];
-        if (winner) addCard(winner.card); else doubts.push(run.doubt);
-      }
-      run = null;
-    };
+    await frameAt(0);
+    $('status').textContent = 'Indica dove si trova la carta.';
+    const zone = await chooseGrid(1, 1);
+    if (!zone) { $('status').textContent = 'Annullato.'; return; }
+    $('bar').hidden = false;
+    let previous = null, tried = null, counted = null, gone = 0, steady = 0, pending = null;
+    const flush = () => { if (pending && doubts.length < 40) doubts.push(pending); pending = null; };
     const n = Math.floor(video.duration / STEP);
     for (let i = 0; i <= n; i++) {
-      await seek(Math.min(i * STEP, Math.max(0, video.duration - 0.05)));
-      still.width = video.videoWidth; still.height = video.videoHeight;
-      still.getContext('2d').drawImage(video, 0, 0);
-      const box = findCard();
-      if (!box) { if (++empty >= 2) close(); }
-      else {
-        empty = 0;
-        const found = await identify(box);
-        // carta cambiata senza pausa: due letture sicure di un altro codice
-        if (run && found.sure && run.code && found.card.c !== run.code) {
-          if (run.other === found.card.c) { run.votes.delete(found.card.i); close(); }
-          else run.other = found.card.c;
-        } else if (run) run.other = null;
-        if (!run) run = { frames: 0, votes: new Map(), code: null, doubt: null };
-        run.frames++;
-        if (found.sure && (!run.code || run.code === found.card.c)) {
-          run.code = found.card.c;
-          const v = run.votes.get(found.card.i) || { card: found.card, n: 0 };
-          v.n += found.score; run.votes.set(found.card.i, v);
-        }
-        if (!run.doubt || found.score > run.doubt.score) run.doubt = { score: found.score, box, list: found.list, image: copyStill() };
-      }
+      await frameAt(Math.min(i * STEP, Math.max(0, video.duration - 0.05)));
       $('bar').value = i / Math.max(1, n);
+      // la stessa carta si conta di nuovo solo dopo che è stata tolta
+      if (counted) {
+        gone = stillThere(counted, zone) >= 0.5 ? 0 : gone + 1;
+        if (gone >= 3) { counted = null; tried = null; }
+      }
+      const now = signature(zone);
+      steady = difference(now, previous) < 7 ? steady + 1 : 0;
+      previous = now;
+      if (pending && difference(now, pending.signature) > 30) flush();
+      if (steady < 2 || difference(now, tried) < 9 || isEmpty(zone)) continue;
+      tried = now;
+      const view = copyStill(), found = await identifyGuide(view, zone);
+      if (found.card) {
+        pending = null;
+        if (!counted || counted.c !== found.card.c) { counted = found.card; gone = 0; addCard(counted); }
+      } else if (!counted && found.list[0].score >= 0.70) {
+        pending = { box: found.box, list: found.list, image: view, signature: now };
+      }
       $('status').textContent = `Analizzo il video… ${cards.size} carte diverse`;
     }
-    close();
+    flush();
     for (const [i, d] of doubts.entries()) {
       still.width = d.image.width; still.height = d.image.height; still.getContext('2d').drawImage(d.image, 0, 0);
       const card = await askManual(`Carta dubbia ${i + 1} di ${doubts.length}.`, d);
       if (card) addCard(card); else skipped++;
     }
     render(skipped ? `Carte saltate: ${skipped}.` : '');
+    if (!cards.size) $('status').textContent = 'Nessuna carta riconosciuta: controlla il riquadro e tieni ogni carta ferma 1-2 secondi.';
   } catch (err) {
     $('status').textContent = 'Errore: ' + err.message;
+  } finally {
+    $('album').hidden = true; URL.revokeObjectURL(url); e.target.value = ''; lock(false); $('mode').disabled = false;
   }
-  URL.revokeObjectURL(url); e.target.value = ''; lock(false);
 };
 
 // ---- pagine di album ----
@@ -527,6 +525,9 @@ function frameAt(t) {
 // l'utente indica dove sono le carte nella pagina
 function chooseGrid(cols, rows) {
   const canvas = $('grid'), slider = $('time');
+  $('gridhelp').textContent = cols * rows === 1
+    ? 'Scorri fino a vedere bene una carta, poi trascina un rettangolo lungo i suoi bordi, da un angolo all\'angolo opposto.'
+    : 'Scorri fino a una pagina ben visibile, poi trascina un rettangolo dall\'angolo in alto a sinistra della prima carta a quello in basso a destra dell\'ultima.';
   let box = null, start = null, busy = false;
   const paint = () => {
     canvas.width = still.width; canvas.height = still.height;
