@@ -801,6 +801,18 @@ async function stopLive(review = true) {
 }
 $('livestop').onclick = () => stopLive();
 
+// CSV con il punto e virgola (Excel in italiano) ed espansione separata dal numero
+function csvFile(list, name) {
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const rows = ['espansione;numero;nome;copie', ...list.map(([code, title, copies]) => {
+    const cut = code.lastIndexOf('-');
+    const set = cut < 0 ? code : code.slice(0, cut), number = cut < 0 ? '' : code.slice(cut + 1);
+    return [q(set), q(number), q(title), copies].join(';');
+  })];
+  const blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  el('a', { href: URL.createObjectURL(blob), download: name }).click();
+}
+
 function el(tag, props) { return Object.assign(document.createElement(tag), props); }
 
 function render(note = '') {
@@ -822,11 +834,8 @@ function render(note = '') {
   if (target) $('save').textContent = `Salva in "${target.nome}"`;
 }
 
-$('export').onclick = () => {
-  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
-  const rows = ['codice,nome,copie', ...[...cards.values()].map(c => [q(c.card.c), q(c.card.n), c.count].join(','))];
-  el('a', {href:URL.createObjectURL(new Blob([rows.join('\n')], {type:'text/csv'})), download:'carte.csv'}).click();
-};
+$('export').onclick = () => csvFile([...cards.values()].map(c => [c.card.c, c.card.n, c.count])
+  .sort((a, b) => a[0].localeCompare(b[0])), 'carte.csv');
 
 // ---- accesso ----
 const sb = window.supabase.createClient(CONFIG.url, CONFIG.key);
@@ -1043,11 +1052,7 @@ $('remove').onclick = async () => {
   } catch (e) { $('minemsg').textContent = 'Cartella non eliminata.'; }
 };
 
-$('csv').onclick = () => {
-  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
-  const rows = ['codice,nome,copie', ...savedRows.map(r => [q(r.codice), q(r.nome), r.copie].join(','))];
-  el('a', { href: URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })), download: 'cartella.csv' }).click();
-};
+$('csv').onclick = () => csvFile(savedRows.map(r => [r.codice, r.nome, r.copie]), 'cartella.csv');
 
 sb.auth.getSession().then(({ data }) => show(data.session));
 </script>
