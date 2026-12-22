@@ -59,6 +59,11 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 #camera{width:100%;padding:10px;margin-bottom:8px;border-radius:12px;font-size:1rem}
 #livestart{width:100%}
 #live button{margin-right:6px}
+#sets{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#sets button{padding:7px 10px;font-size:.85rem;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#sets button.empty{opacity:.45}
+#sets button[aria-pressed=true]{background:var(--sea);color:#fff;opacity:1}
+#saved h3{margin:16px 0 4px;font-size:1rem}
 </style>
 </head>
 <body>
@@ -136,6 +141,7 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
   <div id="folder" hidden>
     <div class="actions"><button id="back">← Cartelle</button><button id="rename">Rinomina</button><button id="remove">Elimina</button><button id="csv">CSV</button></div>
     <h2 id="foldername"></h2>
+    <div id="sets" role="group" aria-label="Espansioni"></div>
     <div id="saved"></div>
   </div>
   <p id="minemsg" role="alert"></p>
@@ -1003,7 +1009,7 @@ async function showFolders() {
 
 let savedRows = [];
 async function openFolder(folder) {
-  opened = folder; $('folders').hidden = true; $('folder').hidden = false;
+  opened = folder; chosenSet = ''; $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
   $('foldername').textContent = folder.nome; $('saved').textContent = 'Carico…'; $('minemsg').textContent = '';
   try {
     savedRows = await readAll(() => sb.from('carte_salvate').select('carta,codice,nome,copie').eq('cartella_id', folder.id).order('codice').order('carta'));
@@ -1011,9 +1017,39 @@ async function openFolder(folder) {
   } catch (e) { $('saved').textContent = ''; $('minemsg').textContent = 'Non riesco a leggere la cartella.'; }
 }
 
+// espansione di un codice: OP18-001 -> OP18, P-012 -> P
+const setOf = code => code.slice(0, code.lastIndexOf('-'));
+let chosenSet = '';
+
+// tutte le OP presenti nell'archivio (le nuove compaiono da sole), più le altre presenti nella cartella
+function drawSets() {
+  const totals = new Map();
+  for (const c of db) if (/^OP\d+$/.test(setOf(c.c))) totals.set(setOf(c.c), 0);
+  for (const r of savedRows) totals.set(setOf(r.codice), (totals.get(setOf(r.codice)) || 0) + r.copie);
+  const rank = n => n.startsWith('OP') ? 0 : 1;
+  const names = [...totals.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'it', { numeric: true }));
+  const all = savedRows.reduce((t, r) => t + r.copie, 0);
+  $('sets').innerHTML = '';
+  for (const [value, label, n] of [['', 'Tutte', all], ...names.map(x => [x, x, totals.get(x)])]) {
+    const chip = el('button', { textContent: `${label} (${n})`, className: n ? '' : 'empty', onclick: () => { chosenSet = value; drawSaved(); } });
+    chip.setAttribute('aria-pressed', value === chosenSet);
+    $('sets').append(chip);
+  }
+}
+
+const shownRows = () => savedRows.filter(r => !chosenSet || setOf(r.codice) === chosenSet)
+  .sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true }));
+
 function drawSaved() {
-  $('saved').innerHTML = savedRows.length ? '' : 'Cartella vuota.';
-  for (const r of savedRows) {
+  drawSets();
+  const rows = shownRows();
+  $('saved').innerHTML = rows.length ? '' : (chosenSet ? `Nessuna carta di ${chosenSet} in questa cartella.` : 'Cartella vuota.');
+  let heading = null;
+  for (const r of rows) {
+    if (setOf(r.codice) !== heading) {
+      heading = setOf(r.codice);
+      $('saved').append(el('h3', { textContent: heading }));
+    }
     const row = el('div', { className: 'card' }), info = el('div', {}), card = db.find(c => c.i === r.carta);
     info.append(el('b', { textContent: r.codice }), el('br', {}), r.nome);
     if (card) row.append(pic(card));
@@ -1052,7 +1088,7 @@ $('remove').onclick = async () => {
   } catch (e) { $('minemsg').textContent = 'Cartella non eliminata.'; }
 };
 
-$('csv').onclick = () => csvFile(savedRows.map(r => [r.codice, r.nome, r.copie]), 'cartella.csv');
+$('csv').onclick = () => csvFile(shownRows().map(r => [r.codice, r.nome, r.copie]), 'cartella.csv');
 
 sb.auth.getSession().then(({ data }) => show(data.session));
 </script>
