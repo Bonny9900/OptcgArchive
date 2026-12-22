@@ -111,7 +111,7 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 <label class="tile">Scegli le foto<input type="file" id="photos" accept="image/*" multiple disabled></label></div>
 </div>
 <details id="tips"><summary>Consigli per un buon risultato</summary>
-<p>Sfondo scuro e uniforme, luce senza riflessi. Nelle foto le carte non devono toccarsi. Nei video di album tieni fermo il telefono e ogni pagina per 2 secondi.</p></details>
+<p>Video e live: carta al centro, grande, ferma 1-2 secondi, poi toglila. Sfondo scuro e uniforme, luce senza riflessi. Nelle foto le carte non devono toccarsi. Nei video di album tieni fermo il telefono e ogni pagina per 2 secondi.</p></details>
 <video id="video" muted playsinline preload="auto" style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
 
 <section id="album" hidden>
@@ -426,11 +426,9 @@ $('file').onchange = async e => {
       video.play().then(() => video.pause()).catch(() => {}); // serve su iPhone
     });
     await frameAt(0);
-    $('status').textContent = 'Indica dove si trova la carta.';
-    const zone = await chooseGrid(1, 1);
-    if (!zone) { $('status').textContent = 'Annullato.'; return; }
+    const zone = guideBox(still.width, still.height); // stesso riquadro centrale della live
     $('bar').hidden = false;
-    let previous = null, tried = null, counted = null, gone = 0, steady = 0, pending = null;
+    let previous = null, tried = null, counted = null, spot = null, gone = 0, steady = 0, pending = null;
     const flush = () => { if (pending && doubts.length < 40) doubts.push(pending); pending = null; };
     const n = Math.floor(video.duration / STEP);
     for (let i = 0; i <= n; i++) {
@@ -438,7 +436,7 @@ $('file').onchange = async e => {
       $('bar').value = i / Math.max(1, n);
       // la stessa carta si conta di nuovo solo dopo che è stata tolta
       if (counted) {
-        gone = stillThere(counted, zone) >= 0.5 ? 0 : gone + 1;
+        gone = stillThere(counted, spot) >= 0.5 ? 0 : gone + 1;
         if (gone >= 3) { counted = null; tried = null; }
       }
       const now = signature(zone);
@@ -450,7 +448,7 @@ $('file').onchange = async e => {
       const view = copyStill(), found = await identifyGuide(view, zone);
       if (found.card) {
         pending = null;
-        if (!counted || counted.c !== found.card.c) { counted = found.card; gone = 0; addCard(counted); }
+        if (!counted || counted.c !== found.card.c) { counted = found.card; spot = found.box; gone = 0; addCard(counted); }
       } else if (!counted && found.list[0].score >= 0.70) {
         pending = { box: found.box, list: found.list, image: view, signature: now };
       }
@@ -463,7 +461,7 @@ $('file').onchange = async e => {
       if (card) addCard(card); else skipped++;
     }
     render(skipped ? `Carte saltate: ${skipped}.` : '');
-    if (!cards.size) $('status').textContent = 'Nessuna carta riconosciuta: controlla il riquadro e tieni ogni carta ferma 1-2 secondi.';
+    if (!cards.size) $('status').textContent = 'Nessuna carta riconosciuta: tieni ogni carta al centro e ferma 1-2 secondi.';
   } catch (err) {
     $('status').textContent = 'Errore: ' + err.message;
   } finally {
@@ -713,7 +711,8 @@ async function identifyGuide(view, guide) {
   still.width = Math.round(guide.w * 1.1); still.height = Math.round(guide.h * 1.1);
   const ox = guide.x - guide.w * 0.05, oy = guide.y - guide.h * 0.05;
   still.getContext('2d').drawImage(view, ox, oy, still.width, still.height, 0, 0, still.width, still.height);
-  const edge = findCards().find(r => r.w * r.h > guide.w * guide.h * 0.5 && r.w * r.h < guide.w * guide.h * 1.1);
+  const edge = findCards().find(r => r.w * r.h > guide.w * guide.h * 0.2 && r.w * r.h < guide.w * guide.h * 1.1 &&
+    Math.abs(r.x + r.w / 2 - still.width / 2) < still.width * 0.2 && Math.abs(r.y + r.h / 2 - still.height / 2) < still.height * 0.2);
   still.width = view.width; still.height = view.height; still.getContext('2d').drawImage(view, 0, 0);
   const box = edge ? { x: edge.x + ox, y: edge.y + oy, w: edge.w, h: edge.h } : guide;
   const list = rankCell(box), top = list[0], next = list.find(m => m.card.c !== top.card.c);
@@ -738,7 +737,7 @@ function stillThere(card, guide) {
 }
 
 async function liveLoop(session) {
-  let previous = null, tried = null, counted = null, goneSince = 0, steady = 0;
+  let previous = null, tried = null, counted = null, spot = null, goneSince = 0, steady = 0;
   const say = t => { $('livemsg').textContent = t; };
   say('Metti una carta nel riquadro');
   while (!session.stop) {
@@ -752,7 +751,7 @@ async function liveLoop(session) {
 
     // la stessa carta si conta di nuovo solo dopo che è stata tolta
     if (counted) {
-      if (stillThere(counted, guide) >= 0.5) goneSince = 0;
+      if (stillThere(counted, spot) >= 0.5) goneSince = 0;
       else if (!goneSince) goneSince = Date.now();
       else if (Date.now() - goneSince > 700) { counted = null; tried = null; $('guide').classList.remove('ok'); say('Metti la prossima carta'); }
     }
@@ -773,7 +772,7 @@ async function liveLoop(session) {
     tried = now;
     const found = await identifyGuide(copyStill(), guide);
     if (session.stop || !found.card || (counted && counted.c === found.card.c)) continue;
-    counted = found.card; goneSince = 0; session.last = counted.i;
+    counted = found.card; spot = found.box; goneSince = 0; session.last = counted.i;
     addCard(counted); render(); beep();
     $('guide').classList.add('ok'); $('undo').disabled = false;
     say(`${counted.c} ${counted.n} ×${cards.get(counted.i).count}. Togli la carta.`);
