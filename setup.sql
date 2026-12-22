@@ -54,3 +54,6 @@ create function public.aggiungi_carte(cartella uuid, elenco jsonb) returns void
     on conflict (cartella_id, carta) do update set copie = public.carte_salvate.copie + excluded.copie
   $$;
 grant execute on function public.aggiungi_carte(uuid, jsonb) to authenticated;
+
+revoke execute on function public.is_admin() from public, anon;
+revoke execute on function public.aggiungi_carte(uuid, jsonb) from public, anon;

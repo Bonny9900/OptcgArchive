@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
   if (admin !== true) return reply(403, 'Solo per amministratori')
 
   const res = await fetch(
-    `https://api.github.com/repos/${Deno.env.get('GITHUB_REPO')}/actions/workflows/aggiorna.yml/dispatches`,
+    `https://api.github.com/repos/${Deno.env.get('GITHUB_REPO') ?? 'Bonny9900/OptcgArchive'}/actions/workflows/aggiorna.yml/dispatches`,
     {
       method: 'POST',
       headers: {
