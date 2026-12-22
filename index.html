@@ -41,7 +41,7 @@ summary{font-weight:700;color:var(--ink)}
 [hidden]{display:none!important}
 .add input{width:100%;padding:11px;margin-top:10px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 input[type=email],input[type=password]{width:100%;padding:12px;margin-bottom:10px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-#login button,#update,#logout{width:100%;margin-top:4px}
+#login button,#setpass button,#update,#logout{width:100%;margin-top:4px}
 #logout{background:transparent;color:var(--soft);border:1px solid var(--soft)}
 nav{display:flex;gap:8px;margin:12px 0}
 nav button{flex:1;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
@@ -81,6 +81,13 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
   <input type="password" id="password" placeholder="Password" autocomplete="current-password" required>
   <button id="enter">Entra</button>
   <p id="loginmsg" role="alert"></p>
+</form>
+<form id="setpass" class="panel" hidden>
+  <h2>Scegli la tua password</h2>
+  <input type="password" id="newpass" placeholder="Nuova password (almeno 8 caratteri)" aria-label="Nuova password" autocomplete="new-password" minlength="8" required>
+  <input type="password" id="newpass2" placeholder="Ripeti la password" aria-label="Ripeti la password" autocomplete="new-password" minlength="8" required>
+  <button id="savepass">Salva ed entra</button>
+  <p id="passmsg" role="alert"></p>
 </form>
 <div id="app" hidden>
 <nav><button id="tabscan" aria-current="page">Scansiona</button><button id="tabmine">Le mie cartelle</button></nav>
@@ -926,6 +933,11 @@ $('export').onclick = () => csvFile([...cards.values()].map(c => [c.card.c, c.ca
   .sort((a, b) => a[0].localeCompare(b[0])), 'carte.csv');
 
 // ---- accesso ----
+// link ricevuto via email (invito o password dimenticata): va letto prima che Supabase lo cancelli
+const link = new URLSearchParams(location.hash.slice(1));
+let choosePassword = ['invite', 'recovery'].includes(link.get('type'));
+if (link.get('error'))
+  $('loginmsg').textContent = 'Il link dell\'email è scaduto o già usato. Chiedi all\'amministratore di mandartene uno nuovo.';
 const sb = window.supabase.createClient(CONFIG.url, CONFIG.key);
 
 // scarica dall'archivio privato; tiene una copia sul telefono finché la versione non cambia
@@ -960,8 +972,9 @@ async function loadArchive() {
 
 let started = false;
 async function show(session) {
-  $('login').hidden = !!session; $('app').hidden = !session;
-  if (!session || started) return;
+  const asking = !!session && choosePassword;
+  $('login').hidden = !!session; $('setpass').hidden = !asking; $('app').hidden = !session || asking;
+  if (!session || asking || started) return;
   started = true;
   const { data } = await sb.rpc('is_admin');
   $('admin').hidden = data !== true;
@@ -976,6 +989,19 @@ $('login').onsubmit = async e => {
   $('enter').disabled = false;
   if (error) $('loginmsg').textContent = 'Accesso non riuscito: controlla email e password.';
   else { $('password').value = ''; show(data.session); }
+};
+
+$('setpass').onsubmit = async e => {
+  e.preventDefault();
+  const password = $('newpass').value;
+  if (password !== $('newpass2').value) { $('passmsg').textContent = 'Le due password non sono uguali.'; return; }
+  $('savepass').disabled = true; $('passmsg').textContent = '';
+  const { error } = await sb.auth.updateUser({ password });
+  $('savepass').disabled = false;
+  if (error) { $('passmsg').textContent = 'Password non salvata: provane una più lunga o richiedi un nuovo link.'; return; }
+  choosePassword = false; $('newpass').value = $('newpass2').value = '';
+  const { data } = await sb.auth.getSession();
+  show(data.session);
 };
 
 $('logout').onclick = async () => {
