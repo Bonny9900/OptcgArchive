@@ -1,5 +1,5 @@
 # Scarica da OPTCG API le carte nuove e aggiorna l'archivio privato su Supabase.
-import base64, io, json, os, sys, time, urllib.request
+import base64, io, json, os, sys, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 from supabase import create_client
@@ -11,8 +11,17 @@ TW, TH, COLS, ROWS = 72, 100, 20, 15   # fogli di miniature
 
 def get(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'conta-carte (uso personale)'})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read()
+    for attempt in range(5):  # il servizio a volte è lento: si riprova
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return r.read()
+        except urllib.error.HTTPError:
+            raise
+        except OSError as e:
+            if attempt == 4:
+                raise
+            print('riprovo', url, e, flush=True)
+            time.sleep(15 * (attempt + 1))
 
 def process(card):
     try:
