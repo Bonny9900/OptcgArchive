@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Conta carte</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4efe4;--panel:#fffdf8;--ink:#14233b;--soft:#66728a;--line:#e5dcc8;--accent:#c4362f;--gold:#e9b44c;--sea:#14365c}
+@media (prefers-color-scheme:dark){:root{--bg:#0c1524;--panel:#152238;--ink:#eef2f8;--soft:#9aa8c0;--line:#26375424;--sea:#0f2a4a}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:600px;padding:0 14px 48px;background:var(--bg);color:var(--ink);font-family:-apple-system,system-ui,sans-serif;line-height:1.4}
+header{margin:0 -14px 16px;padding:28px 20px 24px;background:linear-gradient(150deg,var(--sea),#1f5c86);color:#fff;border-radius:0 0 26px 26px;border-bottom:4px solid var(--gold)}
+h1{margin:0;font-size:1.7rem;letter-spacing:-.02em}
+header p{margin:4px 0 0;opacity:.85}
+.panel,#album,#manual,#tips{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 4px 14px #0000000f}
+h2{margin:0 0 10px;font-size:1.05rem}
+.tile{display:block;position:relative;text-align:center;padding:14px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700;cursor:pointer}
+.tile input{position:absolute;inset:0;opacity:0;width:100%}
+.tile:has(input:disabled){opacity:.45}
+select,#mcode{width:100%;padding:11px;margin-bottom:10px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+canvas{width:100%;touch-action:none;border-radius:12px}
+button{font:600 1rem -apple-system,system-ui,sans-serif;padding:10px 16px;border:0;border-radius:12px;background:var(--sea);color:#fff}
+button:disabled{opacity:.4}
+#cancel,#mskip,#reset{background:transparent;color:var(--soft);border:1px solid var(--soft)}
+#export{width:100%;background:var(--gold);color:#14233b;margin-bottom:8px}
+#reset{width:100%;margin-bottom:8px}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+#status{text-align:center;color:var(--soft);font-weight:600}
+.card{display:flex;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 10px;margin:8px 0}
+.card canvas{width:56px;border-radius:4px}
+.card div{flex:1;min-width:0;font-size:.85rem;color:var(--soft);overflow-wrap:anywhere}
+.card div b{font-size:1rem;color:var(--ink)}
+.card button{width:34px;height:34px;padding:0;border-radius:50%;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.card > b{min-width:42px;text-align:center;font-size:1.2rem;color:var(--accent)}
+#options{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#options button{width:31%;padding:6px;font-size:.7rem;background:var(--bg);color:var(--ink)}
+#options canvas{width:100%}
+#tips{color:var(--soft);font-size:.9rem}
+summary{font-weight:700;color:var(--ink)}
+[hidden]{display:none!important}
+input[type=email],input[type=password]{width:100%;padding:12px;margin-bottom:10px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+#login button,#update,#logout{width:100%;margin-top:4px}
+#logout{background:transparent;color:var(--soft);border:1px solid var(--soft)}
+nav{display:flex;gap:8px;margin:12px 0}
+nav button{flex:1;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+nav button[aria-current=page]{background:var(--sea);color:#fff}
+#newname,#dest{width:100%;padding:11px;margin-bottom:8px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+#save,#create,#use{width:100%;margin-bottom:8px}
+.folder{width:100%;display:flex;justify-content:space-between;margin:8px 0;background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:16px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header><h1>Conta carte</h1><p>Filma o fotografa: al conteggio pensa l'app.</p></header>
+<form id="login" class="panel" hidden>
+  <h2>Accedi</h2>
+  <input type="email" id="email" placeholder="Email" autocomplete="username" required>
+  <input type="password" id="password" placeholder="Password" autocomplete="current-password" required>
+  <button id="enter">Entra</button>
+  <p id="loginmsg" role="alert"></p>
+</form>
+<div id="app" hidden>
+<nav><button id="tabscan" aria-current="page">Scansiona</button><button id="tabmine">Le mie cartelle</button></nav>
+<div id="scanview">
+<div class="panel" id="admin" hidden><h2>Amministratore</h2>
+  <button id="update">Aggiorna carte</button><p id="updatemsg"></p></div>
+<div class="panel" id="where"><h2>Dove salvo le carte?</h2>
+  <select id="dest" aria-label="Cartella"></select>
+  <button id="use">Usa questa cartella</button>
+  <input id="newname" maxlength="60" placeholder="Nome di una nuova cartella">
+  <button id="create">Crea e usa</button>
+  <p id="wheremsg" role="alert"></p></div>
+<div id="scan" hidden>
+<p>Salvo in: <b id="destname"></b> <button id="change">Cambia</button></p>
+<div class="panel"><h2>Video</h2>
+<select id="mode" aria-label="Tipo di video">
+  <option value="1">Una carta alla volta</option>
+  <option value="4x4">Album, pagina 4×4</option>
+  <option value="3x3">Album, pagina 3×3</option>
+  <option value="4x3">Album, 4 colonne × 3 righe</option>
+</select>
+<label class="tile">Scegli un video<input type="file" id="file" accept="video/*" disabled></label></div>
+<div class="panel"><h2>Foto</h2>
+<label class="tile">Scegli le foto<input type="file" id="photos" accept="image/*" multiple disabled></label></div>
+</div>
+<details id="tips"><summary>Consigli per un buon risultato</summary>
+<p>Sfondo scuro e uniforme, luce senza riflessi. Nelle foto le carte non devono toccarsi. Nei video di album tieni fermo il telefono e ogni pagina per 2 secondi.</p></details>
+<video id="video" muted playsinline preload="auto" style="position:fixed;width:2px;height:2px;opacity:0;pointer-events:none"></video>
+
+<section id="album" hidden>
+  <p>Scorri fino a una pagina ben visibile, poi trascina un rettangolo dall'angolo in alto a sinistra della prima carta a quello in basso a destra dell'ultima.</p>
+  <input type="range" id="time" min="0" step="0.1" value="0" style="width:100%">
+  <canvas id="grid"></canvas>
+  <button id="go" disabled>Analizza le pagine</button> <button id="cancel">Annulla</button>
+</section>
+
+<section id="manual" hidden>
+  <p><b id="mtitle"></b> Scegli quella giusta. Se non c'è, trascina un rettangolo attorno a tutta la carta.</p>
+  <canvas id="photo"></canvas>
+  <div id="options"></div>
+  <p>Oppure codice: <input id="mcode" autocapitalize="characters" placeholder="OP01-001" size="10"> <button id="mok">OK</button></p>
+  <button id="mskip">Salta</button>
+</section>
+
+<progress id="bar" max="1" value="0" hidden></progress>
+<p id="status">Carico l'archivio delle carte…</p>
+<section id="results"></section>
+<button id="save" hidden>Salva nella cartella</button>
+<button id="reset" hidden>Annulla scansione</button>
+<section id="photoviews"></section>
+<button id="export" hidden>Scarica CSV</button>
+
+</div>
+<div id="mineview" hidden>
+  <div id="folders"></div>
+  <div id="folder" hidden>
+    <div class="actions"><button id="back">← Cartelle</button><button id="rename">Rinomina</button><button id="remove">Elimina</button><button id="csv">CSV</button></div>
+    <h2 id="foldername"></h2>
+    <div id="saved"></div>
+  </div>
+  <p id="minemsg" role="alert"></p>
+</div>
+<button id="logout">Esci</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const W = 16, H = 22, ART = [0.08, 0.10, 0.92, 0.65]; // come in build.py
+const SURE = 0.80, MARGIN = 0.04; // soglie di somiglianza
+const STEP = 0.25;                // secondi tra due fotogrammi
+const $ = id => document.getElementById(id);
+const video = $('video'), photo = $('photo');
+const still = document.createElement('canvas');
+let db = [], cards = new Map(), worker = null;
+
+function parseCode(text) {
+  const t = text.toUpperCase().replace(/[\s_]/g, '').replace(/[—–]/g, '-');
+  const m = t.match(/(OP|0P|ST|5T|EB|E8|PRB)([0-9OI]{2})-?([0-9OI]{3})/);
+  const num = s => s.replace(/O/g, '0').replace(/I/g, '1');
+  if (m) return (({'0P':'OP','5T':'ST','E8':'EB'})[m[1]] || m[1]) + num(m[2]) + '-' + num(m[3]);
+  const p = t.match(/(?:^|[^A-Z])P-([0-9]{3})/);
+  return p ? 'P-' + p[1] : null;
+}
+
+// le immagini dell'archivio hanno la scritta SAMPLE: quella fascia non si confronta
+const USE = [];
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const cy = ART[1] + (y + .5) / H * (ART[3] - ART[1]), cx = ART[0] + (x + .5) / W * (ART[2] - ART[0]);
+  if (!(cy > .39 && cy < .58 && cx > .10 && cx < .90)) USE.push((y * W + x) * 3);
+}
+
+// toglie la media di ogni colore (così la luce conta poco) e normalizza
+function normalize(rgb) {
+  const v = new Float32Array(USE.length * 3);
+  for (let ch = 0; ch < 3; ch++) {
+    let mean = 0;
+    for (const i of USE) mean += rgb[i + ch];
+    mean /= USE.length;
+    USE.forEach((i, k) => v[k * 3 + ch] = rgb[i + ch] - mean);
+  }
+  const len = Math.hypot(...v) || 1;
+  return v.map(x => x / len);
+}
+
+// impronta dell'illustrazione della carta nel riquadro r
+function describe(r) {
+  const sx = r.x + r.w * ART[0], sy = r.y + r.h * ART[1], sw = r.w * (ART[2] - ART[0]), sh = r.h * (ART[3] - ART[1]);
+  const c = document.createElement('canvas'), k = 8;
+  c.width = W * k; c.height = H * k;
+  const x = c.getContext('2d', {willReadFrequently:true});
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(still, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height).data, out = new Float32Array(W * H * 3);
+  for (let y = 0; y < c.height; y++)
+    for (let px = 0; px < c.width; px++) {
+      const from = (y * c.width + px) * 4, to = (Math.floor(y / k) * W + Math.floor(px / k)) * 3;
+      for (let ch = 0; ch < 3; ch++) out[to + ch] += d[from + ch] / (k * k);
+    }
+  return normalize(out);
+}
+
+// classifica le carte per somiglianza, provando piccoli spostamenti del riquadro
+function rank(r) {
+  const tries = [];
+  for (const s of [0.96, 1, 1.04])
+    for (const dx of [-0.02, 0, 0.02])
+      for (const dy of [-0.02, 0, 0.02])
+        tries.push(describe({ x: r.x + r.w * ((1 - s) / 2 + dx), y: r.y + r.h * ((1 - s) / 2 + dy), w: r.w * s, h: r.h * s }));
+  return db.map(card => {
+    let best = -1;
+    for (const q of tries) {
+      let dot = 0;
+      for (let i = 0; i < q.length; i++) dot += q[i] * card.v[i];
+      if (dot > best) best = dot;
+    }
+    return { card, score: best };
+  }).sort((a, b) => b.score - a.score);
+}
+
+// trova le carte: zone di colore diverso dal bordo dell'immagine con la forma di una carta
+function findCards() {
+  const k = 640 / Math.max(still.width, still.height);
+  const w = Math.round(still.width * k), h = Math.round(still.height * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', {willReadFrequently:true});
+  x.drawImage(still, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data;
+  const edge = [[], [], []];
+  for (let y = 0; y < h; y++) for (let px = 0; px < w; px++)
+    if (!y || !px || y === h - 1 || px === w - 1) for (let ch = 0; ch < 3; ch++) edge[ch].push(d[(y * w + px) * 4 + ch]);
+  const bg = edge.map(a => a.sort((p, q) => p - q)[a.length >> 1]);
+  const mask = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++)
+    mask[i] = Math.hypot(d[i*4] - bg[0], d[i*4+1] - bg[1], d[i*4+2] - bg[2]) > 45 ? 1 : 0;
+  let found = [];
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i]) continue;
+    const stack = [i]; mask[i] = 0;
+    let x0 = w, x1 = 0, y0 = h, y1 = 0;
+    while (stack.length) {
+      const j = stack.pop(), px = j % w, py = (j - px) / w;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+      for (const [nx, ny] of [[px-1,py],[px+1,py],[px,py-1],[px,py+1]])
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h && mask[ny * w + nx]) { mask[ny * w + nx] = 0; stack.push(ny * w + nx); }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw * bh > w * h * 0.012 && bw / bh > 0.62 && bw / bh < 0.82) found.push({ x: x0 / k, y: y0 / k, w: bw / k, h: bh / k });
+  }
+  // scarta i riquadri piccoli (es. disegni dentro una carta) e ordina per righe
+  const biggest = Math.max(0, ...found.map(r => r.w * r.h));
+  found = found.filter(r => r.w * r.h > biggest * 0.45);
+  found.sort((p, q) => Math.abs(p.y - q.y) > p.h / 2 ? p.y - q.y : p.x - q.x);
+  if (found.length) return found;
+  const full = still.width / still.height; // foto già ritagliata sulla carta
+  return full > 0.69 && full < 0.74 ? [{ x: 0, y: 0, w: still.width, h: still.height }] : [];
+}
+
+// nel video c'è una carta alla volta: la più grande
+function findCard() {
+  return findCards().sort((p, q) => q.w * q.h - p.w * p.h)[0] || null;
+}
+
+async function readCode(r) {
+  try {
+    if (!worker) {
+      worker = await Tesseract.createWorker('eng');
+      await worker.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-', tessedit_pageseg_mode: '11' });
+    }
+    const c = document.createElement('canvas');
+    c.width = 1200; c.height = Math.round(1200 * (r.h * 0.15) / (r.w * 0.5));
+    const x = c.getContext('2d');
+    x.filter = 'grayscale(1) contrast(1.4)';
+    x.drawImage(still, r.x + r.w * 0.5, r.y + r.h * 0.85, r.w * 0.5, r.h * 0.15, 0, 0, c.width, c.height);
+    const { data } = await worker.recognize(c);
+    for (const line of data.text.split('\n')) { const code = parseCode(line); if (code) return code; }
+  } catch (e) {}
+  return null;
+}
+
+// illustrazione + codice (se leggibile)
+async function identify(r) {
+  const list = rank(r), code = await readCode(r);
+  const same = code ? list.filter(m => m.card.c === code) : [];
+  if (same.length && same[0].score > 0.5) return { card: same[0].card, score: 1, sure: true, list: [...same, ...list.filter(m => m.card.c !== code)] };
+  const top = list[0], other = list.find(m => m.card.c !== top.card.c);
+  return { card: top.card, score: top.score, list, sure: top.score >= SURE && (!other || top.score - other.score >= MARGIN) };
+}
+
+function addCard(card) {
+  const c = cards.get(card.i) || { card, count: 0 };
+  c.count++; cards.set(card.i, c);
+}
+
+function paint(r) {
+  photo.width = still.width; photo.height = still.height;
+  const x = photo.getContext('2d');
+  x.drawImage(still, 0, 0);
+  if (r) { x.strokeStyle = '#f33'; x.lineWidth = Math.max(3, photo.width / 200); x.strokeRect(r.x, r.y, r.w, r.h); }
+}
+
+function askManual(title, found) {
+  $('mtitle').textContent = title; $('mcode').value = ''; $('manual').hidden = false;
+  return new Promise(done => {
+    const finish = card => { $('manual').hidden = true; photo.onpointerdown = photo.onpointerup = null; done(card); };
+    const options = list => {
+      $('options').innerHTML = '';
+      for (const { card } of list.slice(0, 6)) {
+        const b = el('button', { onclick: () => finish(card) });
+        b.append(pic(card), el('br', {}), card.c + ' ' + card.n);
+        $('options').append(b);
+      }
+    };
+    paint(found && found.box); options(found && found.list ? found.list : []);
+    let start = null;
+    const point = e => {
+      const r = photo.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * photo.width / r.width, y: (e.clientY - r.top) * photo.height / r.height };
+    };
+    photo.onpointerdown = e => { start = point(e); photo.setPointerCapture(e.pointerId); };
+    photo.onpointerup = e => {
+      if (!start) return;
+      const p = point(e), r = { x: Math.min(p.x, start.x), y: Math.min(p.y, start.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+      start = null;
+      if (r.w > 20 && r.h > 20) { paint(r); options(rank(r)); }
+    };
+    $('mok').onclick = () => {
+      const code = parseCode($('mcode').value), list = db.filter(c => c.c === code).map(card => ({ card }));
+      if (list.length === 1) finish(list[0].card);
+      else if (list.length) options(list);
+      else { $('mcode').value = ''; $('mcode').placeholder = 'non trovato'; }
+    };
+    $('mskip').onclick = () => finish(null);
+    $('manual').scrollIntoView();
+  });
+}
+
+function lock(on) {
+  $('file').disabled = $('photos').disabled = on;
+  $('bar').hidden = !on;
+}
+
+$('photos').onchange = async e => {
+  const files = [...e.target.files]; if (!files.length) return;
+  lock(true); $('photoviews').innerHTML = '';
+  let skipped = 0;
+  for (const [i, f] of files.entries()) {
+    $('bar').value = i / files.length;
+    $('status').textContent = `Foto ${i + 1} di ${files.length}…`;
+    const url = URL.createObjectURL(f);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const k = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+      still.width = Math.round(img.naturalWidth * k); still.height = Math.round(img.naturalHeight * k);
+      still.getContext('2d').drawImage(img, 0, 0, still.width, still.height);
+      const boxes = findCards(), view = copyStill(), labels = [];
+      if (!boxes.length) {
+        const card = await askManual(`Foto ${i + 1}: non trovo le carte.`);
+        if (card) addCard(card); else skipped++;
+      }
+      for (const [j, box] of boxes.entries()) {
+        $('status').textContent = `Foto ${i + 1}: carta ${j + 1} di ${boxes.length}…`;
+        await new Promise(r => setTimeout(r, 30)); // lascia aggiornare lo schermo
+        still.getContext('2d').drawImage(view, 0, 0);
+        const found = await identify(box);
+        const card = found.sure ? found.card : await askManual(`Foto ${i + 1}, carta ${j + 1}: non sono sicuro.`, { box, list: found.list });
+        if (card) { addCard(card); labels.push(box); } else skipped++;
+      }
+      showPhoto(view, labels, i + 1);
+    } catch (err) { skipped++; }
+    URL.revokeObjectURL(url);
+  }
+  e.target.value = '';
+  lock(false); render(skipped ? `Foto saltate: ${skipped}.` : '');
+};
+
+// mostra quali carte sono state contate e permette di aggiungere quelle mancanti
+function showPhoto(image, boxes, number) {
+  const c = el('canvas', { width: image.width, height: image.height }), x = c.getContext('2d');
+  const draw = r => { x.strokeStyle = '#2c4'; x.lineWidth = Math.max(4, c.width / 120); x.strokeRect(r.x, r.y, r.w, r.h); };
+  x.drawImage(image, 0, 0); boxes.forEach(draw);
+  const title = el('p', { textContent: `Foto ${number}: ${boxes.length} carte contate` });
+  const add = el('button', { textContent: 'Manca una carta', onclick: async () => {
+    lock(true); $('bar').hidden = true;
+    still.width = image.width; still.height = image.height; still.getContext('2d').drawImage(image, 0, 0);
+    const card = await askManual(`Foto ${number}: carta mancante.`);
+    if (card) { addCard(card); render(); }
+    lock(false);
+  } });
+  $('photoviews').append(title, c, add);
+}
+
+function seek(t) {
+  return new Promise((ok, fail) => {
+    if (Math.abs(video.currentTime - t) < 0.001 && video.readyState >= 2) return ok();
+    const timer = setTimeout(() => fail(new Error('il video non risponde')), 10000);
+    video.addEventListener('seeked', () => { clearTimeout(timer); ok(); }, {once:true});
+    video.currentTime = t;
+  });
+}
+
+function copyStill() {
+  const c = document.createElement('canvas'); c.width = still.width; c.height = still.height;
+  c.getContext('2d').drawImage(still, 0, 0); return c;
+}
+
+$('file').onchange = async e => {
+  if ($('mode').value !== '1') return albumVideo(e);
+  const f = e.target.files[0]; if (!f) return;
+  lock(true); cards = new Map(); $('results').innerHTML = ''; $('photoviews').innerHTML = '';
+  const url = URL.createObjectURL(f), doubts = [];
+  let skipped = 0;
+  try {
+    await new Promise((ok, fail) => {
+      video.onloadeddata = ok; video.onerror = () => fail(new Error('video non leggibile'));
+      video.src = url; video.load();
+      video.play().then(() => video.pause()).catch(() => {}); // serve su iPhone
+    });
+    // una "apparizione" va da quando una carta entra a quando esce
+    let run = null, empty = 0;
+    const close = () => {
+      if (run && run.frames >= 2) {
+        const winner = [...run.votes.values()].sort((a, b) => b.n - a.n)[0];
+        if (winner) addCard(winner.card); else doubts.push(run.doubt);
+      }
+      run = null;
+    };
+    const n = Math.floor(video.duration / STEP);
+    for (let i = 0; i <= n; i++) {
+      await seek(Math.min(i * STEP, Math.max(0, video.duration - 0.05)));
+      still.width = video.videoWidth; still.height = video.videoHeight;
+      still.getContext('2d').drawImage(video, 0, 0);
+      const box = findCard();
+      if (!box) { if (++empty >= 2) close(); }
+      else {
+        empty = 0;
+        const found = await identify(box);
+        // carta cambiata senza pausa: due letture sicure di un altro codice
+        if (run && found.sure && run.code && found.card.c !== run.code) {
+          if (run.other === found.card.c) { run.votes.delete(found.card.i); close(); }
+          else run.other = found.card.c;
+        } else if (run) run.other = null;
+        if (!run) run = { frames: 0, votes: new Map(), code: null, doubt: null };
+        run.frames++;
+        if (found.sure && (!run.code || run.code === found.card.c)) {
+          run.code = found.card.c;
+          const v = run.votes.get(found.card.i) || { card: found.card, n: 0 };
+          v.n += found.score; run.votes.set(found.card.i, v);
+        }
+        if (!run.doubt || found.score > run.doubt.score) run.doubt = { score: found.score, box, list: found.list, image: copyStill() };
+      }
+      $('bar').value = i / Math.max(1, n);
+      $('status').textContent = `Analizzo il video… ${cards.size} carte diverse`;
+    }
+    close();
+    for (const [i, d] of doubts.entries()) {
+      still.width = d.image.width; still.height = d.image.height; still.getContext('2d').drawImage(d.image, 0, 0);
+      const card = await askManual(`Carta dubbia ${i + 1} di ${doubts.length}.`, d);
+      if (card) addCard(card); else skipped++;
+    }
+    render(skipped ? `Carte saltate: ${skipped}.` : '');
+  } catch (err) {
+    $('status').textContent = 'Errore: ' + err.message;
+  }
+  URL.revokeObjectURL(url); e.target.value = ''; lock(false);
+};
+
+// ---- pagine di album ----
+
+// confronto rapido con tutto l'archivio, poi preciso sulle 300 migliori
+function rankCell(r) {
+  const at = (s, dx, dy) => describe({ x: r.x + r.w * ((1 - s) / 2 + dx), y: r.y + r.h * ((1 - s) / 2 + dy), w: r.w * s, h: r.h * s });
+  const score = (tries, card) => {
+    let best = -1;
+    for (const q of tries) {
+      let dot = 0;
+      for (let i = 0; i < q.length; i++) dot += q[i] * card.v[i];
+      if (dot > best) best = dot;
+    }
+    return { card, score: best };
+  };
+  const rough = [at(1,0,0), at(.93,0,0), at(.86,0,0), at(.93,-.04,0), at(.93,.04,0), at(.93,0,-.04), at(.93,0,.04)];
+  const short = db.map(c => score(rough, c)).sort((a, b) => b.score - a.score).slice(0, 300);
+  const fine = [];
+  for (const s of [.86, .9, .94, .98, 1.02])
+    for (const dx of [-.04, -.02, 0, .02, .04])
+      for (const dy of [-.04, -.02, 0, .02, .04]) fine.push(at(s, dx, dy));
+  return short.map(m => score(fine, m.card)).sort((a, b) => b.score - a.score);
+}
+
+// piccola immagine in grigio della pagina, per capire se è ferma o cambiata
+function signature(r) {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const x = c.getContext('2d', {willReadFrequently:true});
+  x.drawImage(still, r.x, r.y, r.w, r.h, 0, 0, 64, 64);
+  const d = x.getImageData(0, 0, 64, 64).data, out = new Float32Array(4096);
+  for (let i = 0; i < 4096; i++) out[i] = (d[i*4] + d[i*4+1] + d[i*4+2]) / 3;
+  return out;
+}
+function difference(a, b) {
+  if (!a || !b) return 255;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function isEmpty(r) {
+  const v = signature(r), mean = v.reduce((a, b) => a + b) / v.length;
+  return Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length) < 14;
+}
+
+function frameAt(t) {
+  return seek(t).then(() => {
+    still.width = video.videoWidth; still.height = video.videoHeight;
+    still.getContext('2d').drawImage(video, 0, 0);
+  });
+}
+
+// l'utente indica dove sono le carte nella pagina
+function chooseGrid(cols, rows) {
+  const canvas = $('grid'), slider = $('time');
+  let box = null, start = null, busy = false;
+  const paint = () => {
+    canvas.width = still.width; canvas.height = still.height;
+    const x = canvas.getContext('2d');
+    x.drawImage(still, 0, 0);
+    if (!box) return;
+    x.strokeStyle = '#f33'; x.lineWidth = Math.max(3, canvas.width / 250);
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++)
+      x.strokeRect(box.x + i * box.w / cols, box.y + j * box.h / rows, box.w / cols, box.h / rows);
+  };
+  const point = e => {
+    const r = canvas.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(canvas.width, (e.clientX - r.left) * canvas.width / r.width)),
+             y: Math.max(0, Math.min(canvas.height, (e.clientY - r.top) * canvas.height / r.height)) };
+  };
+  canvas.onpointerdown = e => { start = point(e); canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointermove = e => {
+    if (!start) return;
+    const p = point(e);
+    box = { x: Math.min(p.x, start.x), y: Math.min(p.y, start.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+    $('go').disabled = box.w < 80 || box.h < 80;
+    paint();
+  };
+  canvas.onpointerup = () => { start = null; };
+  slider.max = video.duration; slider.value = 0; $('go').disabled = true;
+  slider.oninput = async () => {
+    if (busy) return;
+    busy = true;
+    let t;
+    do { t = +slider.value; await frameAt(t); } while (t !== +slider.value);
+    paint(); busy = false;
+  };
+  $('album').hidden = false; paint(); $('album').scrollIntoView();
+  return new Promise(done => {
+    $('go').onclick = () => { $('album').hidden = true; done(box); };
+    $('cancel').onclick = () => { $('album').hidden = true; done(null); };
+  });
+}
+
+async function albumVideo(e) {
+  const f = e.target.files[0]; if (!f) return;
+  const [cols, rows] = $('mode').value.split('x').map(Number);
+  lock(true); $('mode').disabled = true; $('bar').hidden = true;
+  $('photoviews').innerHTML = ''; // i video di album si sommano
+  const url = URL.createObjectURL(f), doubts = [];
+  let skipped = 0, pages = 0;
+  try {
+    await new Promise((ok, fail) => {
+      video.onloadeddata = () => { video.onloadeddata = null; ok(); };
+      video.onerror = () => fail(new Error('video non leggibile'));
+      video.src = url; video.load();
+      video.play().then(() => video.pause()).catch(() => {});
+    });
+    await frameAt(0);
+    $('status').textContent = 'Indica la posizione delle carte.';
+    const grid = await chooseGrid(cols, rows);
+    if (!grid) { $('status').textContent = 'Annullato.'; return; }
+    $('bar').hidden = false;
+    let previous = null, counted = null, steady = 0;
+    const n = Math.floor(video.duration / STEP);
+    for (let i = 0; i <= n; i++) {
+      await frameAt(Math.min(i * STEP, Math.max(0, video.duration - 0.05)));
+      const now = signature(grid);
+      steady = difference(now, previous) < 6 ? steady + 1 : 0;
+      previous = now;
+      $('bar').value = i / Math.max(1, n);
+      // una pagina si legge quando è ferma ed è diversa dall'ultima letta
+      if (steady < 2 || difference(now, counted) < 14) continue;
+      counted = now; pages++;
+      const page = copyStill();
+      for (let k = 0; k < cols * rows; k++) {
+        $('status').textContent = `Pagina ${pages}: carta ${k + 1} di ${cols * rows}…`;
+        await new Promise(r => setTimeout(r));
+        still.getContext('2d').drawImage(page, 0, 0);
+        const cell = { x: grid.x + (k % cols) * grid.w / cols, y: grid.y + Math.floor(k / cols) * grid.h / rows, w: grid.w / cols, h: grid.h / rows };
+        if (isEmpty(cell)) continue;
+        const list = rankCell(cell), top = list[0], other = list.find(m => m.card.c !== top.card.c);
+        if (top.score >= .74 && (!other || top.score - other.score >= MARGIN)) addCard(top.card);
+        else if (top.score > .4) doubts.push({ box: cell, list, image: page, title: `pagina ${pages}, posto ${k + 1}` });
+      }
+    }
+    for (const d of doubts) {
+      still.width = d.image.width; still.height = d.image.height; still.getContext('2d').drawImage(d.image, 0, 0);
+      const card = await askManual(`Dubbio (${d.title}).`, d);
+      if (card) addCard(card); else skipped++;
+    }
+    render(`Pagine lette: ${pages}.` + (skipped ? ` Carte saltate: ${skipped}.` : ''));
+    if (!pages) $('status').textContent = 'Nessuna pagina ferma trovata: tieni ogni pagina immobile per 2 secondi.';
+  } catch (err) {
+    $('status').textContent = 'Errore: ' + err.message;
+  } finally {
+    URL.revokeObjectURL(url); e.target.value = ''; lock(false); $('mode').disabled = false;
+  }
+}
+
+$('reset').onclick = () => { if (cards.size && !confirm('Scartare le carte non salvate?')) return; endScan(); };
+
+const sheets = [];
+let sheetUrls = [];
+function pic(card) {
+  const c = document.createElement('canvas'); c.width = 72; c.height = 100;
+  const n = Math.floor(card.t / 300), k = card.t % 300, img = sheets[n];
+  if (!img) return c;
+  const draw = () => c.getContext('2d').drawImage(img, (k % 20) * 72, Math.floor(k / 20) * 100, 72, 100, 0, 0, 72, 100);
+  if (img.complete && img.naturalWidth) draw(); else img.addEventListener('load', draw);
+  return c;
+}
+
+function el(tag, props) { return Object.assign(document.createElement(tag), props); }
+
+function render(note = '') {
+  const out = $('results'); out.innerHTML = '';
+  let total = 0;
+  for (const [key, c] of [...cards].sort((a, b) => a[1].card.c.localeCompare(b[1].card.c))) {
+    total += c.count;
+    const row = el('div', {className:'card'}), info = el('div', {});
+    info.append(el('b', {textContent:c.card.c}), el('br', {}), c.card.n);
+    row.append(pic(c.card), info,
+      el('button', {textContent:'−', onclick:() => { if (--c.count <= 0) cards.delete(key); render(); }}),
+      el('b', {textContent:'×' + c.count}),
+      el('button', {textContent:'+', onclick:() => { c.count++; render(); }}));
+    out.append(row);
+  }
+  $('status').textContent = `${total} carte, ${cards.size} diverse. ${note}`;
+  $('export').hidden = !cards.size;
+  $('save').hidden = !cards.size;
+  if (target) $('save').textContent = `Salva in "${target.nome}"`;
+}
+
+$('export').onclick = () => {
+  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
+  const rows = ['codice,nome,copie', ...[...cards.values()].map(c => [q(c.card.c), q(c.card.n), c.count].join(','))];
+  el('a', {href:URL.createObjectURL(new Blob([rows.join('\n')], {type:'text/csv'})), download:'carte.csv'}).click();
+};
+
+// ---- accesso ----
+const sb = window.supabase.createClient(CONFIG.url, CONFIG.key);
+
+// scarica dall'archivio privato; tiene una copia sul telefono finché la versione non cambia
+async function load(name, version) {
+  const key = `/archivio/${version}/${name}`;
+  let cache = null;
+  try { cache = await caches.open('carte'); const hit = await cache.match(key); if (hit) return await hit.blob(); } catch (e) {}
+  const { data, error } = await sb.storage.from('carte').download(name, {}, { cache: 'no-store' });
+  if (error) throw error;
+  try { await cache.put(key, new Response(data)); } catch (e) {}
+  return data;
+}
+
+async function loadArchive() {
+  $('status').textContent = 'Carico l\'archivio delle carte…';
+  try {
+    const { data, error } = await sb.storage.from('carte').download('version.json', {}, { cache: 'no-store' });
+    if (error) throw error;
+    const { v } = JSON.parse(await data.text());
+    const list = JSON.parse(await (await load('cards.json', v)).text());
+    for (let n = 0; n <= Math.floor((list.length - 1) / 300); n++) {
+      sheets[n] = new Image();
+      sheetUrls.push(sheets[n].src = URL.createObjectURL(await load(`s${n}.jpg`, v)));
+    }
+    db = list.map(c => ({ ...c, v: normalize(Uint8Array.from(atob(c.f), ch => ch.charCodeAt(0))) }));
+    $('status').textContent = `Archivio pronto: ${db.length} immagini.`;
+    $('file').disabled = $('photos').disabled = false;
+  } catch (e) {
+    $('status').textContent = 'Archivio non disponibile. Un amministratore deve premere "Aggiorna carte".';
+  }
+}
+
+let started = false;
+async function show(session) {
+  $('login').hidden = !!session; $('app').hidden = !session;
+  if (!session || started) return;
+  started = true;
+  const { data } = await sb.rpc('is_admin');
+  $('admin').hidden = data !== true;
+  await loadFolders();
+  await loadArchive();
+}
+
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  $('enter').disabled = true; $('loginmsg').textContent = '';
+  const { data, error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  $('enter').disabled = false;
+  if (error) $('loginmsg').textContent = 'Accesso non riuscito: controlla email e password.';
+  else { $('password').value = ''; show(data.session); }
+};
+
+$('logout').onclick = async () => {
+  if (cards.size && !confirm('Hai carte non salvate. Uscire?')) return;
+  await sb.auth.signOut();
+  try { await caches.delete('carte'); } catch (e) {}
+  location.reload();
+};
+
+$('update').onclick = async () => {
+  $('update').disabled = true; $('updatemsg').textContent = 'Avvio…';
+  const { error } = await sb.functions.invoke('aggiorna');
+  $('updatemsg').textContent = error ? 'Non riuscito. Controlla la funzione su Supabase.'
+    : 'Aggiornamento avviato. Riapri l\'app tra qualche minuto.';
+  $('update').disabled = !error;
+};
+
+// ---- cartelle personali ----
+let target = null, folders = [], opened = null;
+
+async function check(request) {
+  const { data, error } = await request;
+  if (error) throw error;
+  return data;
+}
+
+// legge tutte le righe, a blocchi di 1000
+async function readAll(query) {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const part = await check(query().range(from, from + 999));
+    rows.push(...part);
+    if (part.length < 1000) return rows;
+  }
+}
+
+async function loadFolders() {
+  try {
+    folders = await readAll(() => sb.from('cartelle').select('id,nome').order('nome'));
+    $('dest').innerHTML = '';
+    folders.forEach(f => $('dest').append(el('option', { value: f.id, textContent: f.nome })));
+    $('dest').hidden = $('use').hidden = !folders.length;
+  } catch (e) { $('wheremsg').textContent = 'Non riesco a leggere le cartelle. Controlla la connessione.'; }
+}
+
+function startScan(folder) {
+  target = folder; $('where').hidden = true; $('scan').hidden = false;
+  $('reset').hidden = false;
+  $('destname').textContent = folder.nome; $('wheremsg').textContent = '';
+  if (cards.size) render();
+}
+
+// dopo ogni scansione si ricomincia dalla scelta della cartella
+function endScan(message = '') {
+  cards = new Map(); target = null; $('results').innerHTML = ''; $('photoviews').innerHTML = '';
+  $('save').hidden = $('export').hidden = $('reset').hidden = true;
+  $('where').hidden = false; $('scan').hidden = true;
+  if (db.length) $('status').textContent = message;
+}
+
+$('use').onclick = () => { const f = folders.find(f => f.id === $('dest').value); if (f) startScan(f); };
+$('change').onclick = () => { $('where').hidden = false; $('scan').hidden = true; };
+$('create').onclick = async () => {
+  const nome = $('newname').value.trim();
+  if (!nome) { $('wheremsg').textContent = 'Scrivi il nome della cartella.'; return; }
+  $('create').disabled = true;
+  try {
+    const folder = await check(sb.from('cartelle').insert({ nome }).select('id,nome').single());
+    $('newname').value = ''; await loadFolders(); startScan(folder);
+  } catch (e) { $('wheremsg').textContent = e.code === '23505' ? 'Hai già una cartella con questo nome.' : 'Cartella non creata, riprova.'; }
+  $('create').disabled = false;
+};
+
+$('save').onclick = async () => {
+  if (!target || $('file').disabled) return;
+  $('save').disabled = true;
+  const elenco = [...cards.values()].map(c => ({ carta: c.card.i, codice: c.card.c, nome: c.card.n, copie: c.count }));
+  try {
+    await check(sb.rpc('aggiungi_carte', { cartella: target.id, elenco }));
+    const total = elenco.reduce((a, c) => a + c.copie, 0);
+    endScan(`Salvataggio fatto in "${target.nome}": ${total}.`);
+  } catch (e) { $('status').textContent = 'Salvataggio non riuscito, le carte sono ancora qui. Riprova.'; }
+  $('save').disabled = false;
+};
+
+function tab(mine) {
+  $('scanview').hidden = mine; $('mineview').hidden = !mine;
+  $('tabscan').toggleAttribute('aria-current', !mine); $('tabmine').toggleAttribute('aria-current', mine);
+  $((mine ? 'tabmine' : 'tabscan')).setAttribute('aria-current', 'page');
+  if (mine) showFolders();
+}
+$('tabscan').onclick = () => tab(false);
+$('tabmine').onclick = () => tab(true);
+$('back').onclick = () => showFolders();
+
+async function showFolders() {
+  opened = null; $('folder').hidden = true; $('folders').hidden = false; $('minemsg').textContent = '';
+  try {
+    await loadFolders();
+    const rows = await readAll(() => sb.from('carte_salvate').select('cartella_id,copie').order('cartella_id').order('carta'));
+    $('folders').innerHTML = '';
+    for (const f of folders) {
+      const n = rows.filter(r => r.cartella_id === f.id).reduce((a, r) => a + r.copie, 0);
+      const b = el('button', { className: 'folder', onclick: () => openFolder(f) });
+      b.append(el('span', { textContent: f.nome }), el('b', { textContent: `${n} carte` }));
+      $('folders').append(b);
+    }
+    if (!folders.length) $('folders').textContent = 'Non hai ancora cartelle. Creane una da Scansiona.';
+  } catch (e) { $('minemsg').textContent = 'Non riesco a leggere le cartelle.'; }
+}
+
+let savedRows = [];
+async function openFolder(folder) {
+  opened = folder; $('folders').hidden = true; $('folder').hidden = false;
+  $('foldername').textContent = folder.nome; $('saved').textContent = 'Carico…'; $('minemsg').textContent = '';
+  try {
+    savedRows = await readAll(() => sb.from('carte_salvate').select('carta,codice,nome,copie').eq('cartella_id', folder.id).order('codice').order('carta'));
+    drawSaved();
+  } catch (e) { $('saved').textContent = ''; $('minemsg').textContent = 'Non riesco a leggere la cartella.'; }
+}
+
+function drawSaved() {
+  $('saved').innerHTML = savedRows.length ? '' : 'Cartella vuota.';
+  for (const r of savedRows) {
+    const row = el('div', { className: 'card' }), info = el('div', {}), card = db.find(c => c.i === r.carta);
+    info.append(el('b', { textContent: r.codice }), el('br', {}), r.nome);
+    if (card) row.append(pic(card));
+    row.append(info, el('button', { textContent: '−', onclick: () => change(r, -1) }),
+      el('b', { textContent: '×' + r.copie }), el('button', { textContent: '+', onclick: () => change(r, 1) }));
+    $('saved').append(row);
+  }
+}
+
+async function change(r, step) {
+  const n = r.copie + step, id = opened.id;
+  if (!n && !confirm(`Togliere ${r.codice} dalla cartella?`)) return;
+  try {
+    const q = n ? sb.from('carte_salvate').update({ copie: n }) : sb.from('carte_salvate').delete();
+    await check(q.eq('cartella_id', id).eq('carta', r.carta));
+    r.copie = n; savedRows = savedRows.filter(x => x.copie > 0); drawSaved();
+  } catch (e) { $('minemsg').textContent = 'Modifica non salvata.'; }
+}
+
+$('rename').onclick = async () => {
+  const nome = (prompt('Nuovo nome', opened.nome) || '').trim();
+  if (!nome) return;
+  try {
+    await check(sb.from('cartelle').update({ nome }).eq('id', opened.id));
+    opened.nome = nome; $('foldername').textContent = nome;
+    if (target && target.id === opened.id) { target.nome = nome; $('destname').textContent = nome; if (cards.size) render(); }
+  } catch (e) { $('minemsg').textContent = 'Nome non cambiato (forse esiste già).'; }
+};
+
+$('remove').onclick = async () => {
+  if (!confirm(`Eliminare "${opened.nome}" e tutte le sue carte? Non si può annullare.`)) return;
+  try {
+    await check(sb.from('cartelle').delete().eq('id', opened.id));
+    if (target && target.id === opened.id) endScan();
+    showFolders();
+  } catch (e) { $('minemsg').textContent = 'Cartella non eliminata.'; }
+};
+
+$('csv').onclick = () => {
+  const q = s => '"' + String(s).replace(/"/g, '""') + '"';
+  const rows = ['codice,nome,copie', ...savedRows.map(r => [q(r.codice), q(r.nome), r.copie].join(','))];
+  el('a', { href: URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })), download: 'cartella.csv' }).click();
+};
+
+sb.auth.getSession().then(({ data }) => show(data.session));
+</script>
+</body>
+</html>
