@@ -49,8 +49,12 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 #save,#create,#use{width:100%;margin-bottom:8px}
 .folder{width:100%;display:flex;justify-content:space-between;margin:8px 0;background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:16px}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
-#live video{width:100%;max-height:60vh;background:#000;border-radius:12px;border:5px solid transparent;object-fit:contain}
-#live video.ok{border-color:#2c4}
+#stage{position:relative;margin:0 auto;width:100%}
+#stage video{display:block;width:100%;border-radius:12px;background:#000}
+#guide{position:absolute;border:4px dashed #fff;border-radius:14px;box-shadow:0 0 0 2000px #0007;pointer-events:none}
+#stage{overflow:hidden;border-radius:12px}
+#guide.ok{border:6px solid #2c4}
+#force{margin-bottom:6px;width:100%}
 #livemsg{text-align:center;font-weight:700;min-height:1.4em}
 #camera{width:100%;padding:10px;margin-bottom:8px;border-radius:12px;font-size:1rem}
 #livestart{width:100%}
@@ -83,8 +87,9 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
   <button id="livestart" disabled>Apri la fotocamera</button></div>
 <section id="live" class="panel" hidden>
   <select id="camera" aria-label="Fotocamera"></select>
-  <video id="cam" muted playsinline autoplay></video>
+  <div id="stage"><video id="cam" muted playsinline autoplay></video><div id="guide"></div></div>
   <p id="livemsg" role="status"></p>
+  <button id="force">Non la riconosce: controllo dopo</button>
   <button id="undo" disabled>Annulla ultima</button> <button id="livestop">Fine</button>
 </section>
 <div class="panel"><h2>Video</h2>
@@ -679,61 +684,94 @@ $('camera').onchange = async () => {
   try { await openCamera($('camera').value); } catch (e) { $('livemsg').textContent = 'Non riesco ad aprire questa fotocamera.'; }
 };
 
+// il riquadro in cui va messa la carta, in pixel del video
+function guideBox(w, h) {
+  let gh = h * 0.82, gw = gh * 0.716;
+  if (gw > w * 0.86) { gw = w * 0.86; gh = gw / 0.716; }
+  return { x: (w - gw) / 2, y: (h - gh) / 2, w: gw, h: gh };
+}
+
+function placeGuide(w, h) {
+  const g = guideBox(w, h), style = $('guide').style;
+  $('stage').style.maxWidth = `${62 * w / h}vh`;
+  style.left = `${g.x / w * 100}%`; style.top = `${g.y / h * 100}%`;
+  style.width = `${g.w / w * 100}%`; style.height = `${g.h / h * 100}%`;
+}
+
+// riconosce la carta nel riquadro (still contiene il fotogramma)
+async function identifyGuide(view, guide) {
+  // se dentro il riquadro si vede bene il bordo della carta, usa quello
+  still.width = Math.round(guide.w * 1.1); still.height = Math.round(guide.h * 1.1);
+  const ox = guide.x - guide.w * 0.05, oy = guide.y - guide.h * 0.05;
+  still.getContext('2d').drawImage(view, ox, oy, still.width, still.height, 0, 0, still.width, still.height);
+  const edge = findCards().find(r => r.w * r.h > guide.w * guide.h * 0.5 && r.w * r.h < guide.w * guide.h * 1.1);
+  still.width = view.width; still.height = view.height; still.getContext('2d').drawImage(view, 0, 0);
+  const box = edge ? { x: edge.x + ox, y: edge.y + oy, w: edge.w, h: edge.h } : guide;
+  const list = rankCell(box), top = list[0], next = list.find(m => m.card.c !== top.card.c);
+  let card = top.score >= 0.80 && (!next || top.score - next.score >= MARGIN) ? top.card : null;
+  if (!card && top.score >= 0.70) { // illustrazione incerta: prova con il codice
+    const code = await readCode(box), match = code && list.find(m => m.card.c === code && m.score >= 0.70);
+    if (match) card = match.card;
+  }
+  return { card, box, list: list.slice(0, 6) };
+}
+
+// quanto ciò che è nel riquadro somiglia ancora alla carta appena contata
+function stillThere(card, guide) {
+  let best = -1;
+  for (const k of [0.86, 0.93, 1]) for (const dx of [-0.04, 0, 0.04]) for (const dy of [-0.04, 0, 0.04]) {
+    const q = describe({ x: guide.x + guide.w * ((1 - k) / 2 + dx), y: guide.y + guide.h * ((1 - k) / 2 + dy), w: guide.w * k, h: guide.h * k });
+    let dot = 0;
+    for (let i = 0; i < q.length; i++) dot += q[i] * card.v[i];
+    best = Math.max(best, dot);
+  }
+  return best;
+}
+
 async function liveLoop(session) {
-  let run = null, goneSince = 0, message = 'Mostra una carta';
-  const say = t => { $('livemsg').textContent = message = t; };
-  say(message);
-  const close = () => {
-    if (run && !run.counted && run.frames >= 3 && run.doubt && session.doubts.length < 30) {
-      session.doubts.push(run.doubt); beep();
-      say(`Carta dubbia: la controlli alla fine (${session.doubts.length}). Passa alla prossima.`);
-    }
-    run = null;
-  };
+  let previous = null, tried = null, counted = null, goneSince = 0, steady = 0;
+  const say = t => { $('livemsg').textContent = t; };
+  say('Metti una carta nel riquadro');
   while (!session.stop) {
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise(r => setTimeout(r, 140));
     const v = $('cam');
     if (v.readyState < 2 || !v.videoWidth) continue;
     still.width = v.videoWidth; still.height = v.videoHeight;
     still.getContext('2d').drawImage(v, 0, 0);
-    const box = findCard();
-    if (!box) {
-      goneSince = goneSince || Date.now();
-      if (Date.now() - goneSince > 600) { close(); $('cam').classList.remove('ok'); }
+    placeGuide(still.width, still.height);
+    const guide = guideBox(still.width, still.height);
+
+    // la stessa carta si conta di nuovo solo dopo che è stata tolta
+    if (counted) {
+      if (stillThere(counted, guide) >= 0.5) goneSince = 0;
+      else if (!goneSince) goneSince = Date.now();
+      else if (Date.now() - goneSince > 700) { counted = null; tried = null; $('guide').classList.remove('ok'); say('Metti la prossima carta'); }
+    }
+
+    if (session.force) {
+      session.force = false;
+      const view = copyStill(), found = await identifyGuide(view, guide);
+      session.doubts.push({ box: found.box, list: found.list, image: view });
+      beep(); say(`Messa da parte (${session.doubts.length}). La controlli alla fine.`);
       continue;
     }
-    goneSince = 0;
-    if (!run) run = { frames: 0, hits: 0, id: null, counted: null, other: null, doubt: null };
-    run.frames++;
-    const view = copyStill();
-    let list = rank(box), top = list[0], next = list.find(m => m.card.c !== top.card.c);
-    let sure = top.score >= SURE && (!next || top.score - next.score >= MARGIN);
-    // se l'illustrazione non basta, prova anche a leggere il codice
-    if (!sure && !run.counted && run.frames === 3) {
-      still.getContext('2d').drawImage(view, 0, 0);
-      const found = await identify(box);
-      if (found.sure) { top = { card: found.card, score: found.score }; sure = true; run.hits = 1; run.id = found.card.i; }
-      list = found.list;
-    }
-    if (session.stop) break;
-    if (!run.doubt || top.score > run.doubt.score) run.doubt = { score: top.score, box, list: list.slice(0, 6), image: view };
-    if (!sure) continue;
-    if (run.counted) {
-      // carta cambiata senza pausa: due letture sicure di un codice diverso
-      if (top.card.c === run.counted) { run.other = null; continue; }
-      if (run.other !== top.card.c) { run.other = top.card.c; continue; }
-      run = { frames: 2, hits: 1, id: top.card.i, counted: null, other: null, doubt: null };
-    }
-    run.hits = run.id === top.card.i ? run.hits + 1 : 1;
-    run.id = top.card.i;
-    if (run.hits < 2) continue;
-    run.counted = top.card.c; session.last = top.card.i;
-    addCard(top.card); render(); beep();
-    $('cam').classList.add('ok'); $('undo').disabled = false;
-    say(`${top.card.c} ${top.card.n} ×${cards.get(top.card.i).count}. Togli la carta.`);
+
+    const now = signature(guide);
+    steady = difference(now, previous) < 7 ? steady + 1 : 0;
+    previous = now;
+    // si analizza solo un'immagine ferma, non vuota e non già provata
+    if (steady < 2 || difference(now, tried) < 9 || isEmpty(guide)) continue;
+    tried = now;
+    const found = await identifyGuide(copyStill(), guide);
+    if (session.stop || !found.card || (counted && counted.c === found.card.c)) continue;
+    counted = found.card; goneSince = 0; session.last = counted.i;
+    addCard(counted); render(); beep();
+    $('guide').classList.add('ok'); $('undo').disabled = false;
+    say(`${counted.c} ${counted.n} ×${cards.get(counted.i).count}. Togli la carta.`);
   }
-  close();
 }
+
+$('force').onclick = () => { if (live) live.force = true; };
 
 $('undo').onclick = () => {
   const c = live && cards.get(live.last);
@@ -748,7 +786,7 @@ async function stopLive(review = true) {
   if (!live) return;
   const session = live;
   live = null; session.stop = true;
-  $('live').hidden = true; $('cam').classList.remove('ok');
+  $('live').hidden = true; $('guide').classList.remove('ok');
   await session.done;
   closeStream();
   if (review) {
