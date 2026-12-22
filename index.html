@@ -39,6 +39,7 @@ progress{width:100%;height:10px;accent-color:var(--accent)}
 #tips{color:var(--soft);font-size:.9rem}
 summary{font-weight:700;color:var(--ink)}
 [hidden]{display:none!important}
+.add input{width:100%;padding:11px;margin-top:10px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 input[type=email],input[type=password]{width:100%;padding:12px;margin-bottom:10px;font-size:1rem;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 #login button,#update,#logout{width:100%;margin-top:4px}
 #logout{background:transparent;color:var(--soft);border:1px solid var(--soft)}
@@ -109,6 +110,7 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 <label class="tile">Scegli un video<input type="file" id="file" accept="video/*" disabled></label></div>
 <div class="panel"><h2>Foto</h2>
 <label class="tile">Scegli le foto<input type="file" id="photos" accept="image/*" multiple disabled></label></div>
+<details class="panel add" id="addscan"><summary>Aggiungi una carta a mano</summary><input type="search" placeholder="Codice o nome (es. OP01-001 o Zoro)" aria-label="Codice o nome della carta" autocomplete="off"><p role="status"></p><div></div></details>
 </div>
 <details id="tips"><summary>Consigli per un buon risultato</summary>
 <p>Video e live: carta al centro, grande, ferma 1-2 secondi, poi toglila. Sfondo scuro e uniforme, luce senza riflessi. Nelle foto le carte non devono toccarsi. Nei video di album tieni fermo il telefono e ogni pagina per 2 secondi.</p></details>
@@ -144,6 +146,7 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
     <div class="actions"><button id="back">← Cartelle</button><button id="rename">Rinomina</button><button id="remove">Elimina</button><button id="csv">CSV</button></div>
     <h2 id="foldername"></h2>
     <div id="sets" role="group" aria-label="Espansioni"></div>
+    <details class="panel add" id="addfolder"><summary>Aggiungi una carta a mano</summary><input type="search" placeholder="Codice o nome (es. OP01-001 o Zoro)" aria-label="Codice o nome della carta" autocomplete="off"><p role="status"></p><div></div></details>
     <div id="saved"></div>
   </div>
   <p id="minemsg" role="alert"></p>
@@ -841,6 +844,51 @@ const badge = (id, code) => isAlt(id, code) ? el('span', { className: 'badge', t
 
 function el(tag, props) { return Object.assign(document.createElement(tag), props); }
 
+// ---- inserimento a mano ----
+const plain = text => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+function findByText(text) {
+  const q = plain(text);
+  if (q.length < 2) return [];
+  return db.filter(c => plain(c.c).includes(q) || plain(c.n).includes(q))
+    .sort((a, b) => a.c.localeCompare(b.c, 'it', { numeric: true }) || a.i.localeCompare(b.i, 'it', { numeric: true }));
+}
+// onAdd aggiunge una copia e restituisce il messaggio da mostrare
+function clearSearch(box) {
+  box.open = false; box.querySelector('input').value = ''; box.querySelector('p').textContent = ''; box.querySelector('div').innerHTML = '';
+}
+function searchBox(box, onAdd) {
+  const input = box.querySelector('input'), message = box.querySelector('p'), out = box.querySelector('div');
+  input.oninput = () => {
+    const found = findByText(input.value);
+    out.innerHTML = '';
+    message.textContent = plain(input.value).length < 2 ? '' : !found.length ? 'Nessuna carta trovata.'
+      : found.length > 30 ? `${found.length} risultati: scrivi qualcosa in più.` : '';
+    for (const card of found.slice(0, 30)) {
+      const row = el('div', { className: 'card' }), info = el('div', {});
+      info.append(el('b', { textContent: card.c }), badge(card.i, card.c), el('br', {}), card.n);
+      if (isAlt(card.i, card.c)) info.append(el('br', {}), versionName(card.i, card.c, card.n));
+      const add = el('button', { textContent: '+', ariaLabel: `Aggiungi ${card.c}`, onclick: async () => {
+        add.disabled = true;
+        message.textContent = await onAdd(card);
+        add.disabled = false;
+      } });
+      row.append(pic(card), info, add);
+      out.append(row);
+    }
+  };
+}
+searchBox($('addscan'), card => { addCard(card); render(); return `Aggiunta ${card.c}: ×${cards.get(card.i).count} in questa scansione.`; });
+searchBox($('addfolder'), async card => {
+  const folder = opened;
+  try {
+    await check(sb.rpc('aggiungi_carte', { cartella: folder.id, elenco: [{ carta: card.i, codice: card.c, nome: card.n, copie: 1 }] }));
+    if (opened !== folder) return '';
+    savedRows = await readAll(() => sb.from('carte_salvate').select('carta,codice,nome,copie').eq('cartella_id', folder.id).order('codice').order('carta'));
+    drawSaved();
+    return `Aggiunta ${card.c}: ora ×${savedRows.find(r => r.carta === card.i).copie} nella cartella.`;
+  } catch (e) { return 'Carta non aggiunta, riprova.'; }
+});
+
 function render(note = '') {
   const out = $('results'); out.innerHTML = '';
   let total = 0;
@@ -974,7 +1022,7 @@ function startScan(folder) {
 
 // dopo ogni scansione si ricomincia dalla scelta della cartella
 function endScan(message = '') {
-  cards = new Map(); target = null; $('results').innerHTML = ''; $('photoviews').innerHTML = '';
+  cards = new Map(); target = null; clearSearch($('addscan')); $('results').innerHTML = ''; $('photoviews').innerHTML = '';
   $('save').hidden = $('export').hidden = $('reset').hidden = true;
   $('where').hidden = false; $('scan').hidden = true;
   if (db.length) $('status').textContent = message;
@@ -1034,7 +1082,7 @@ async function showFolders() {
 
 let savedRows = [];
 async function openFolder(folder) {
-  opened = folder; chosenSet = ''; onlyAlt = false; $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
+  opened = folder; chosenSet = ''; onlyAlt = false; clearSearch($('addfolder')); $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
   $('foldername').textContent = folder.nome; $('saved').textContent = 'Carico…'; $('minemsg').textContent = '';
   try {
     savedRows = await readAll(() => sb.from('carte_salvate').select('carta,codice,nome,copie').eq('cartella_id', folder.id).order('codice').order('carta'));
