@@ -64,6 +64,8 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 #sets button.empty{opacity:.45}
 #sets button[aria-pressed=true]{background:var(--sea);color:#fff;opacity:1}
 #saved h3{margin:16px 0 4px;font-size:1rem}
+.card select{width:100%;margin-top:4px;padding:5px;font-size:.8rem;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:20px;background:var(--gold);color:#14233b;font-size:.7rem;font-weight:700}
 </style>
 </head>
 <body>
@@ -810,14 +812,32 @@ $('livestop').onclick = () => stopLive();
 // CSV con il punto e virgola (Excel in italiano) ed espansione separata dal numero
 function csvFile(list, name) {
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const rows = ['espansione;numero;nome;copie', ...list.map(([code, title, copies]) => {
+  const rows = ['espansione;numero;nome;versione;copie', ...list.map(([code, title, copies, id]) => {
     const cut = code.lastIndexOf('-');
     const set = cut < 0 ? code : code.slice(0, cut), number = cut < 0 ? '' : code.slice(cut + 1);
-    return [q(set), q(number), q(title), copies].join(';');
+    return [q(set), q(number), q(title), q(versionName(id, code, title)), copies].join(';');
   })];
   const blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   el('a', { href: URL.createObjectURL(blob), download: name }).click();
 }
+
+// ---- versioni (art alternative, parallel, ristampe) ----
+const isAlt = (id, code) => id !== code;
+// nome della versione, preso dalle parentesi del nome della carta
+function versionName(id, code, name) {
+  if (!isAlt(id, code)) return 'Base';
+  const tags = [...String(name).matchAll(/\(([^)]*)\)/g)].map(m => m[1]).filter(t => !/^[0-9]+$/.test(t) && t !== code);
+  return tags.join(', ') || 'Variante';
+}
+function versionSelect(id, code, onPick) {
+  const list = db.filter(c => c.c === code).sort((a, b) => a.i.localeCompare(b.i, 'it', { numeric: true }));
+  if (list.length < 2) return '';
+  const select = el('select', { ariaLabel: 'Versione' });
+  list.forEach(c => select.append(el('option', { value: c.i, textContent: `${versionName(c.i, code, c.n)} · ${c.i}`, selected: c.i === id })));
+  select.onchange = () => onPick(list.find(c => c.i === select.value));
+  return select;
+}
+const badge = (id, code) => isAlt(id, code) ? el('span', { className: 'badge', textContent: 'ALT' }) : '';
 
 function el(tag, props) { return Object.assign(document.createElement(tag), props); }
 
@@ -827,7 +847,12 @@ function render(note = '') {
   for (const [key, c] of [...cards].sort((a, b) => a[1].card.c.localeCompare(b[1].card.c))) {
     total += c.count;
     const row = el('div', {className:'card'}), info = el('div', {});
-    info.append(el('b', {textContent:c.card.c}), el('br', {}), c.card.n);
+    info.append(el('b', {textContent:c.card.c}), badge(key, c.card.c), el('br', {}), c.card.n, versionSelect(key, c.card.c, card => {
+      const existing = cards.get(card.i);
+      cards.delete(key);
+      if (existing) existing.count += c.count; else cards.set(card.i, { card, count: c.count });
+      render();
+    }));
     row.append(pic(c.card), info,
       el('button', {textContent:'−', onclick:() => { if (--c.count <= 0) cards.delete(key); render(); }}),
       el('b', {textContent:'×' + c.count}),
@@ -840,7 +865,7 @@ function render(note = '') {
   if (target) $('save').textContent = `Salva in "${target.nome}"`;
 }
 
-$('export').onclick = () => csvFile([...cards.values()].map(c => [c.card.c, c.card.n, c.count])
+$('export').onclick = () => csvFile([...cards.values()].map(c => [c.card.c, c.card.n, c.count, c.card.i])
   .sort((a, b) => a[0].localeCompare(b[0])), 'carte.csv');
 
 // ---- accesso ----
@@ -1009,7 +1034,7 @@ async function showFolders() {
 
 let savedRows = [];
 async function openFolder(folder) {
-  opened = folder; chosenSet = ''; $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
+  opened = folder; chosenSet = ''; onlyAlt = false; $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
   $('foldername').textContent = folder.nome; $('saved').textContent = 'Carico…'; $('minemsg').textContent = '';
   try {
     savedRows = await readAll(() => sb.from('carte_salvate').select('carta,codice,nome,copie').eq('cartella_id', folder.id).order('codice').order('carta'));
@@ -1019,7 +1044,7 @@ async function openFolder(folder) {
 
 // espansione di un codice: OP18-001 -> OP18, P-012 -> P
 const setOf = code => code.slice(0, code.lastIndexOf('-'));
-let chosenSet = '';
+let chosenSet = '', onlyAlt = false;
 
 // tutte le OP presenti nell'archivio (le nuove compaiono da sole), più le altre presenti nella cartella
 function drawSets() {
@@ -1035,15 +1060,19 @@ function drawSets() {
     chip.setAttribute('aria-pressed', value === chosenSet);
     $('sets').append(chip);
   }
+  const alt = el('button', { textContent: `Solo alternative (${savedRows.filter(r => isAlt(r.carta, r.codice)).reduce((t, r) => t + r.copie, 0)})`,
+    onclick: () => { onlyAlt = !onlyAlt; drawSaved(); } });
+  alt.setAttribute('aria-pressed', onlyAlt);
+  $('sets').append(alt);
 }
 
-const shownRows = () => savedRows.filter(r => !chosenSet || setOf(r.codice) === chosenSet)
+const shownRows = () => savedRows.filter(r => (!chosenSet || setOf(r.codice) === chosenSet) && (!onlyAlt || isAlt(r.carta, r.codice)))
   .sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true }));
 
 function drawSaved() {
   drawSets();
   const rows = shownRows();
-  $('saved').innerHTML = rows.length ? '' : (chosenSet ? `Nessuna carta di ${chosenSet} in questa cartella.` : 'Cartella vuota.');
+  $('saved').innerHTML = rows.length ? '' : (chosenSet || onlyAlt ? 'Nessuna carta con questi filtri.' : 'Cartella vuota.');
   let heading = null;
   for (const r of rows) {
     if (setOf(r.codice) !== heading) {
@@ -1051,12 +1080,28 @@ function drawSaved() {
       $('saved').append(el('h3', { textContent: heading }));
     }
     const row = el('div', { className: 'card' }), info = el('div', {}), card = db.find(c => c.i === r.carta);
-    info.append(el('b', { textContent: r.codice }), el('br', {}), r.nome);
+    info.append(el('b', { textContent: r.codice }), badge(r.carta, r.codice), el('br', {}), r.nome, versionSelect(r.carta, r.codice, c => changeVersion(r, c)));
     if (card) row.append(pic(card));
     row.append(info, el('button', { textContent: '−', onclick: () => change(r, -1) }),
       el('b', { textContent: '×' + r.copie }), el('button', { textContent: '+', onclick: () => change(r, 1) }));
     $('saved').append(row);
   }
+}
+
+async function changeVersion(r, card) {
+  const id = opened.id, twin = savedRows.find(x => x.carta === card.i);
+  try {
+    if (twin) {
+      await check(sb.from('carte_salvate').update({ copie: twin.copie + r.copie }).eq('cartella_id', id).eq('carta', twin.carta));
+      twin.copie += r.copie;
+      await check(sb.from('carte_salvate').delete().eq('cartella_id', id).eq('carta', r.carta));
+      savedRows = savedRows.filter(x => x !== r);
+    } else {
+      await check(sb.from('carte_salvate').update({ carta: card.i, nome: card.n }).eq('cartella_id', id).eq('carta', r.carta));
+      r.carta = card.i; r.nome = card.n;
+    }
+  } catch (e) { $('minemsg').textContent = 'Versione non cambiata.'; }
+  drawSaved();
 }
 
 async function change(r, step) {
@@ -1088,7 +1133,7 @@ $('remove').onclick = async () => {
   } catch (e) { $('minemsg').textContent = 'Cartella non eliminata.'; }
 };
 
-$('csv').onclick = () => csvFile(shownRows().map(r => [r.codice, r.nome, r.copie]), 'cartella.csv');
+$('csv').onclick = () => csvFile(shownRows().map(r => [r.codice, r.nome, r.copie, r.carta]), 'cartella.csv');
 
 sb.auth.getSession().then(({ data }) => show(data.session));
 </script>
