@@ -66,6 +66,8 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 #sets button[aria-pressed=true],#cats button[aria-pressed=true]{background:var(--sea);color:#fff;opacity:1}
 #cats button[aria-pressed=true]{background:var(--accent)}
 #top{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));width:50px;height:50px;padding:0;border-radius:50%;font-size:1.5rem;box-shadow:0 4px 14px #0006;z-index:10}
+#pcttoggle{margin-top:10px;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#pcttoggle[aria-pressed=true]{background:var(--sea);color:#fff}
 #saved h3{margin:16px 0 4px;font-size:1rem}
 .card select{width:100%;margin-top:4px;padding:5px;font-size:.8rem;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 .badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:20px;background:var(--gold);color:#14233b;font-size:.7rem;font-weight:700}
@@ -147,9 +149,10 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
   <div id="folder" hidden>
     <div class="actions"><button id="back">← Cartelle</button><button id="rename">Rinomina</button><button id="remove">Elimina</button><button id="csv">CSV</button></div>
     <h2 id="foldername"></h2>
+    <button id="pcttoggle"></button>
     <div id="sets" role="group" aria-label="Espansioni"></div>
     <div id="cats" role="group" aria-label="Rarità"></div>
-    <div class="panel"><progress id="progressbar" max="100" value="0"></progress><p id="progresstext" role="status"></p>
+    <div class="panel" id="progresspanel"><progress id="progressbar" max="100" value="0"></progress><p id="progresstext" role="status"></p>
       <p id="norarity" hidden>Le rarità non ci sono ancora: aggiorna l'archivio delle carte.</p></div>
     <details class="panel add" id="addfolder"><summary>Aggiungi una carta a mano</summary><input type="search" placeholder="Codice o nome (es. OP01-001 o Zoro)" aria-label="Codice o nome della carta" autocomplete="off"><p role="status"></p><div></div></details>
     <div id="saved"></div>
@@ -1106,6 +1109,20 @@ const inSet = code => !chosenSet || setOf(code) === chosenSet;
 const inCats = cat => !chosenCats.size || chosenCats.has(cat);
 const category = (id, code, byId) => isAlt(id, code) ? 'ALT' : byId.get(id)?.r;
 
+// la percentuale si può spegnere; la scelta resta su questo dispositivo
+let showPct = true;
+try { showPct = localStorage.getItem('percentuale') !== 'no'; } catch (e) {}
+function drawToggle() {
+  $('pcttoggle').textContent = showPct ? 'Percentuale: attiva' : 'Percentuale: spenta';
+  $('pcttoggle').setAttribute('aria-pressed', showPct);
+  $('progresspanel').hidden = !showPct;
+}
+$('pcttoggle').onclick = () => {
+  showPct = !showPct;
+  try { localStorage.setItem('percentuale', showPct ? 'si' : 'no'); } catch (e) {}
+  drawSaved();
+};
+
 // per il 100% servono 4 copie di ogni carta, 1 sola per i leader e le alternative
 function completion(list, owned) {
   let sum = 0, full = 0;
@@ -1127,6 +1144,7 @@ function chip(label, pressed, empty, onclick) {
 
 // tutte le OP presenti nell'archivio (le nuove compaiono da sole), più le altre presenti nella cartella
 function drawSets(byId) {
+  drawToggle();
   const owned = new Map(savedRows.map(r => [r.carta, r.copie]));
   const groups = new Map(), universe = db.filter(c => inCats(category(c.i, c.c, byId)));
   for (const c of universe) {
@@ -1140,7 +1158,8 @@ function drawSets(byId) {
   $('sets').innerHTML = '';
   for (const name of ['', ...names]) {
     const list = name ? groups.get(name) || [] : universe, done = completion(list, owned);
-    $('sets').append(chip(`${name || 'Tutte'} · ${done.text}`, name === chosenSet, !done.value, () => { chosenSet = name; drawSaved(); }));
+    const copiesIn = savedRows.filter(r => (!name || setOf(r.codice) === name) && inCats(category(r.carta, r.codice, byId))).reduce((t, r) => t + r.copie, 0);
+    $('sets').append(chip(`${name || 'Tutte'}${showPct ? ` · ${done.text}` : ` (${copiesIn})`}`, name === chosenSet, !copiesIn, () => { chosenSet = name; drawSaved(); }));
   }
   $('cats').innerHTML = '';
   for (const [key, label] of CATS)
