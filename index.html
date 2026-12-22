@@ -1106,11 +1106,11 @@ const inSet = code => !chosenSet || setOf(code) === chosenSet;
 const inCats = cat => !chosenCats.size || chosenCats.has(cat);
 const category = (id, code, byId) => isAlt(id, code) ? 'ALT' : byId.get(id)?.r;
 
-// per il 100% servono 4 copie di ogni carta, 1 sola per le alternative
+// per il 100% servono 4 copie di ogni carta, 1 sola per i leader e le alternative
 function completion(list, owned) {
   let sum = 0, full = 0;
   for (const c of list) {
-    const need = isAlt(c.i, c.c) ? 1 : 4, have = Math.min(owned.get(c.i) || 0, need);
+    const need = c.r === 'L' || isAlt(c.i, c.c) ? 1 : 4, have = Math.min(owned.get(c.i) || 0, need);
     sum += have / need;
     if (have === need) full++;
   }
