@@ -9,7 +9,7 @@
 :root{color-scheme:light dark;--bg:#f4efe4;--panel:#fffdf8;--ink:#14233b;--soft:#66728a;--line:#e5dcc8;--accent:#c4362f;--gold:#e9b44c;--sea:#14365c}
 @media (prefers-color-scheme:dark){:root{--bg:#0c1524;--panel:#152238;--ink:#eef2f8;--soft:#9aa8c0;--line:#26375424;--sea:#0f2a4a}}
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:600px;padding:0 14px 48px;background:var(--bg);color:var(--ink);font-family:-apple-system,system-ui,sans-serif;line-height:1.4}
+body{margin:0 auto;max-width:600px;padding:0 14px 84px;background:var(--bg);color:var(--ink);font-family:-apple-system,system-ui,sans-serif;line-height:1.4}
 header{margin:0 -14px 16px;padding:28px 20px 24px;background:linear-gradient(150deg,var(--sea),#1f5c86);color:#fff;border-radius:0 0 26px 26px;border-bottom:4px solid var(--gold)}
 h1{margin:0;font-size:1.7rem;letter-spacing:-.02em}
 header p{margin:4px 0 0;opacity:.85}
@@ -60,10 +60,12 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 #camera{width:100%;padding:10px;margin-bottom:8px;border-radius:12px;font-size:1rem}
 #livestart{width:100%}
 #live button{margin-right:6px}
-#sets{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
-#sets button{padding:7px 10px;font-size:.85rem;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+#sets,#cats{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#sets button,#cats button{padding:7px 10px;font-size:.85rem;background:var(--panel);color:var(--ink);border:1px solid var(--line)}
 #sets button.empty{opacity:.45}
-#sets button[aria-pressed=true]{background:var(--sea);color:#fff;opacity:1}
+#sets button[aria-pressed=true],#cats button[aria-pressed=true]{background:var(--sea);color:#fff;opacity:1}
+#cats button[aria-pressed=true]{background:var(--accent)}
+#top{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));width:50px;height:50px;padding:0;border-radius:50%;font-size:1.5rem;box-shadow:0 4px 14px #0006;z-index:10}
 #saved h3{margin:16px 0 4px;font-size:1rem}
 .card select{width:100%;margin-top:4px;padding:5px;font-size:.8rem;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 .badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:20px;background:var(--gold);color:#14233b;font-size:.7rem;font-weight:700}
@@ -146,6 +148,9 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
     <div class="actions"><button id="back">← Cartelle</button><button id="rename">Rinomina</button><button id="remove">Elimina</button><button id="csv">CSV</button></div>
     <h2 id="foldername"></h2>
     <div id="sets" role="group" aria-label="Espansioni"></div>
+    <div id="cats" role="group" aria-label="Rarità"></div>
+    <div class="panel"><progress id="progressbar" max="100" value="0"></progress><p id="progresstext" role="status"></p>
+      <p id="norarity" hidden>Le rarità non ci sono ancora: aggiorna l'archivio delle carte.</p></div>
     <details class="panel add" id="addfolder"><summary>Aggiungi una carta a mano</summary><input type="search" placeholder="Codice o nome (es. OP01-001 o Zoro)" aria-label="Codice o nome della carta" autocomplete="off"><p role="status"></p><div></div></details>
     <div id="saved"></div>
   </div>
@@ -153,6 +158,7 @@ nav button[aria-current=page]{background:var(--sea);color:#fff}
 </div>
 <button id="logout">Esci</button>
 </div>
+<button id="top" aria-label="Torna in alto" title="Torna in alto" hidden>↑</button>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
@@ -1082,7 +1088,7 @@ async function showFolders() {
 
 let savedRows = [];
 async function openFolder(folder) {
-  opened = folder; chosenSet = ''; onlyAlt = false; clearSearch($('addfolder')); $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
+  opened = folder; chosenSet = ''; chosenCats.clear(); clearSearch($('addfolder')); $('sets').innerHTML = ''; $('folders').hidden = true; $('folder').hidden = false;
   $('foldername').textContent = folder.nome; $('saved').textContent = 'Carico…'; $('minemsg').textContent = '';
   try {
     savedRows = await readAll(() => sb.from('carte_salvate').select('carta,codice,nome,copie').eq('cartella_id', folder.id).order('codice').order('carta'));
@@ -1092,35 +1098,71 @@ async function openFolder(folder) {
 
 // espansione di un codice: OP18-001 -> OP18, P-012 -> P
 const setOf = code => code.slice(0, code.lastIndexOf('-'));
-let chosenSet = '', onlyAlt = false;
+// ---- rarità e completamento ----
+const CATS = [['L', 'Leader'], ['C', 'Comuni'], ['UC', 'Non comuni'], ['R', 'Rare'], ['SR', 'Super rare'], ['SEC', 'Secret'], ['ALT', 'Alternative']];
+let chosenSet = '';
+const chosenCats = new Set(); // vuoto = tutte
+const inSet = code => !chosenSet || setOf(code) === chosenSet;
+const inCats = cat => !chosenCats.size || chosenCats.has(cat);
+const category = (id, code, byId) => isAlt(id, code) ? 'ALT' : byId.get(id)?.r;
 
-// tutte le OP presenti nell'archivio (le nuove compaiono da sole), più le altre presenti nella cartella
-function drawSets() {
-  const totals = new Map();
-  for (const c of db) if (/^OP\d+$/.test(setOf(c.c))) totals.set(setOf(c.c), 0);
-  for (const r of savedRows) totals.set(setOf(r.codice), (totals.get(setOf(r.codice)) || 0) + r.copie);
-  const rank = n => n.startsWith('OP') ? 0 : 1;
-  const names = [...totals.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'it', { numeric: true }));
-  const all = savedRows.reduce((t, r) => t + r.copie, 0);
-  $('sets').innerHTML = '';
-  for (const [value, label, n] of [['', 'Tutte', all], ...names.map(x => [x, x, totals.get(x)])]) {
-    const chip = el('button', { textContent: `${label} (${n})`, className: n ? '' : 'empty', onclick: () => { chosenSet = value; drawSaved(); } });
-    chip.setAttribute('aria-pressed', value === chosenSet);
-    $('sets').append(chip);
+// per il 100% servono 4 copie di ogni carta, 1 sola per le alternative
+function completion(list, owned) {
+  let sum = 0, full = 0;
+  for (const c of list) {
+    const need = isAlt(c.i, c.c) ? 1 : 4, have = Math.min(owned.get(c.i) || 0, need);
+    sum += have / need;
+    if (have === need) full++;
   }
-  const alt = el('button', { textContent: `Solo alternative (${savedRows.filter(r => isAlt(r.carta, r.codice)).reduce((t, r) => t + r.copie, 0)})`,
-    onclick: () => { onlyAlt = !onlyAlt; drawSaved(); } });
-  alt.setAttribute('aria-pressed', onlyAlt);
-  $('sets').append(alt);
+  const value = list.length ? sum / list.length * 100 : 0;
+  const text = !list.length ? '—' : value > 0 && value < 0.1 ? '<0,1%' : `${(Math.floor(value * 10 + 1e-7) / 10).toLocaleString('it')}%`;
+  return { value, full, text };
 }
 
-const shownRows = () => savedRows.filter(r => (!chosenSet || setOf(r.codice) === chosenSet) && (!onlyAlt || isAlt(r.carta, r.codice)))
+function chip(label, pressed, empty, onclick) {
+  const b = el('button', { textContent: label, className: empty ? 'empty' : '', onclick });
+  b.setAttribute('aria-pressed', pressed);
+  return b;
+}
+
+// tutte le OP presenti nell'archivio (le nuove compaiono da sole), più le altre presenti nella cartella
+function drawSets(byId) {
+  const owned = new Map(savedRows.map(r => [r.carta, r.copie]));
+  const groups = new Map(), universe = db.filter(c => inCats(category(c.i, c.c, byId)));
+  for (const c of universe) {
+    const set = setOf(c.c);
+    if (!groups.has(set)) groups.set(set, []);
+    groups.get(set).push(c);
+  }
+  const rank = n => n.startsWith('OP') ? 0 : 1;
+  const names = [...new Set([...db.map(c => setOf(c.c)).filter(n => /^OP\d+$/.test(n)), ...savedRows.map(r => setOf(r.codice))])]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'it', { numeric: true }));
+  $('sets').innerHTML = '';
+  for (const name of ['', ...names]) {
+    const list = name ? groups.get(name) || [] : universe, done = completion(list, owned);
+    $('sets').append(chip(`${name || 'Tutte'} · ${done.text}`, name === chosenSet, !done.value, () => { chosenSet = name; drawSaved(); }));
+  }
+  $('cats').innerHTML = '';
+  for (const [key, label] of CATS)
+    $('cats').append(chip(label, chosenCats.has(key), false, () => { if (!chosenCats.delete(key)) chosenCats.add(key); drawSaved(); }));
+
+  const list = universe.filter(c => inSet(c.c)), done = completion(list, owned);
+  const copies = shownRows(byId).reduce((t, r) => t + r.copie, 0);
+  const what = CATS.filter(([key]) => chosenCats.has(key)).map(([, label]) => label).join(', ') || 'tutte le carte';
+  $('progressbar').value = done.value;
+  $('progresstext').textContent = `${chosenSet || 'Tutte le espansioni'} · ${what}: ${done.text} (complete ${done.full} su ${list.length}, ${copies} copie)`;
+  $('norarity').hidden = !db.length || db.some(c => c.r);
+}
+
+const shownRows = (byId = new Map(db.map(c => [c.i, c]))) => savedRows
+  .filter(r => inSet(r.codice) && inCats(category(r.carta, r.codice, byId)))
   .sort((a, b) => a.codice.localeCompare(b.codice, 'it', { numeric: true }));
 
 function drawSaved() {
-  drawSets();
-  const rows = shownRows();
-  $('saved').innerHTML = rows.length ? '' : (chosenSet || onlyAlt ? 'Nessuna carta con questi filtri.' : 'Cartella vuota.');
+  const byId = new Map(db.map(c => [c.i, c]));
+  drawSets(byId);
+  const rows = shownRows(byId);
+  $('saved').innerHTML = rows.length ? '' : (chosenSet || chosenCats.size ? 'Nessuna carta con questi filtri.' : 'Cartella vuota.');
   let heading = null;
   for (const r of rows) {
     if (setOf(r.codice) !== heading) {
@@ -1184,6 +1226,10 @@ $('remove').onclick = async () => {
 $('csv').onclick = () => csvFile(shownRows().map(r => [r.codice, r.nome, r.copie, r.carta]), 'cartella.csv');
 
 sb.auth.getSession().then(({ data }) => show(data.session));
+
+// pulsante per tornare in cima, compare quando si scorre
+$('top').onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
+addEventListener('scroll', () => { $('top').hidden = scrollY < 200; }, { passive: true });
 </script>
 </body>
 </html>

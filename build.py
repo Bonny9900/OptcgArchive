@@ -44,12 +44,21 @@ def main():
     cards = json.loads(bucket.download('cards.json')) if 'cards.json' in existing else []
     known = {c['i'] for c in cards}
     new = {}
+    rarity = {}
     for endpoint in ('allSetCards', 'allSTCards', 'allPromos'):
         for c in json.loads(get(f'{API}/{endpoint}/')):
             code, url = c.get('card_set_id'), c.get('card_image')
             key = c.get('card_image_id') or url
+            if c.get('rarity'):
+                rarity.setdefault(key, c['rarity'])
             if code and url and key not in known:
-                new.setdefault(key, {'c': code, 'n': c.get('card_name', ''), 'i': key, 'u': url})
+                new.setdefault(key, {'c': code, 'n': c.get('card_name', ''), 'i': key, 'u': url, 'r': c.get('rarity')})
+    changed = 0
+    for card in cards:  # completa la rarità delle carte già in archivio
+        if rarity.get(card['i']) and card.get('r') != rarity[card['i']]:
+            card['r'] = rarity[card['i']]
+            changed += 1
+    print('rarità aggiornate:', changed)
     print('carte nuove:', len(new))
 
     sheets = {}
@@ -69,7 +78,7 @@ def main():
             cards.append(card)
     if not cards:
         sys.exit('nessuna carta scaricata')
-    if not sheets:
+    if not sheets and not changed:
         print('archivio già aggiornato')
         return
     for n, sheet in sheets.items():
